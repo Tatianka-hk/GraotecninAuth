@@ -31,15 +31,15 @@ for (const field of result.data ?? []) {
     const name = field.name ?? field.field_name;
     const key = field.key ?? field.field_code;
 
-    if (
-        name?.toLowerCase().includes("feria") ||
-        name?.toLowerCase().includes("hall") ||
-        name?.toLowerCase().includes("stand")
-    ) {
-        console.log("\n------------------------");
-        console.log("NAME:", name);
-        console.log("KEY:", key);
-        console.log("TYPE:", field.field_type);
-        console.log("OPTIONS:", field.options);
-    }
+    // if (
+    //     name?.toLowerCase().includes("feria") ||
+    //     name?.toLowerCase().includes("hall") ||
+    //     name?.toLowerCase().includes("stand")
+    // ) {
+    console.log("\n------------------------");
+    console.log("NAME:", name);
+    console.log("KEY:", key);
+    console.log("TYPE:", field.field_type);
+    console.log("OPTIONS:", field.options);
+    // }
 }

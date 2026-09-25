@@ -1,10 +1,9 @@
-import { getOptionLabel, getCustomFieldValue } from "./utils.js";
+import { parseDealData } from "./utils.js";
 import {
     appendDealRow,
     updateDealRow,
     findRowByDealId,
 } from "../google-sheets/utils.js";
-import { PIPEDRIVE_FIELDS } from "./static.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -35,79 +34,9 @@ async function handleDealCreated(deal) {
 
         //     return;
         // }
+        const parsedDeal = await parseDealData(deal);
 
-        const nombreStand = getCustomFieldValue(
-            deal,
-            PIPEDRIVE_FIELDS.nombreStand
-        );
-
-        const numStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.numStand);
-
-        /*
-         * Feria — enum
-         */
-
-        const feriaField = deal.custom_fields?.[PIPEDRIVE_FIELDS.feria];
-
-        let feria = null;
-
-        if (feriaField?.id) {
-            feria = await getOptionLabel(PIPEDRIVE_FIELDS.feria, feriaField.id);
-        }
-
-        /*
-         * Hall:
-         * якщо це varchar — getCustomFieldValue()
-         * якщо enum — зробимо так само,
-         * як Feria.
-         */
-
-        const hallField = deal.custom_fields?.[PIPEDRIVE_FIELDS.hall];
-        let hall = null;
-
-        console.log(hallField);
-
-        if (hallField?.values?.id) {
-            hall = await getOptionLabel(
-                PIPEDRIVE_FIELDS.hall,
-                hallField.values.id
-            );
-        }
-
-        console.log(
-            "\n",
-            "nombreStand: ",
-            nombreStand,
-            "\n",
-            "feria: ",
-            feria,
-
-            "\n",
-            "hall: ",
-            hall,
-            "\n",
-            "numStand: ",
-            numStand,
-            "\n",
-            "title: ",
-            deal.title,
-            "id: ",
-            deal.id
-        );
-
-        await appendDealRow({
-            dealId: deal.id,
-
-            nombreStand,
-
-            feria,
-
-            hall,
-
-            numStand,
-
-            title: deal.title,
-        });
+        await appendDealRow(parsedDeal);
 
         console.log(`✅ Created Google Sheet row for Deal #${deal.id}`);
     } catch (error) {
@@ -122,7 +51,6 @@ async function handleDealChanged(deal) {
 
         //     return;
         // }
-
         const rowNumber = await findRowByDealId(deal.id);
 
         if (!rowNumber) {
@@ -131,75 +59,10 @@ async function handleDealChanged(deal) {
             return;
         }
 
-        const nombreStand = getCustomFieldValue(
-            deal,
-            PIPEDRIVE_FIELDS.nombreStand
-        );
-
-        const numStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.numStand);
-
-        /*
-         * FERIA
-         */
-        const feriaField = deal.custom_fields?.[PIPEDRIVE_FIELDS.feria];
-
-        let feria = "";
-
-        if (feriaField?.id) {
-            feria = await getOptionLabel(PIPEDRIVE_FIELDS.feria, feriaField.id);
-        }
-
-        /*
-         * HALL
-         *
-         * Hall у тебе type=set:
-         *
-         * {
-         *   type: "set",
-         *   values: [
-         *      { id: 106 }
-         *   ]
-         * }
-         */
-        const hallField = deal.custom_fields?.[PIPEDRIVE_FIELDS.hall];
-
-        let hall = "";
-
-        if (hallField?.values?.length) {
-            const hallLabels = await Promise.all(
-                hallField.values.map((option) =>
-                    getOptionLabel(PIPEDRIVE_FIELDS.hall, option.id)
-                )
-            );
-
-            hall = hallLabels.filter(Boolean).join(", ");
-        }
-
-        console.log(
-            "\nUpdating General Information",
-            "\nrow:",
-            rowNumber,
-            "\nnombreStand:",
-            nombreStand,
-            "\nferia:",
-            feria,
-            "\nhall:",
-            hall,
-            "\nnumStand:",
-            numStand,
-            "\ntitle:",
-            deal.title
-        );
-
+        const parsedDeal = await parseDealData(deal);
         await updateDealRow({
             rowNumber,
-
-            nombreStand,
-            feria,
-            hall,
-            numStand,
-
-            title: deal.title,
+            ...parsedDeal,
         });
 
         console.log(

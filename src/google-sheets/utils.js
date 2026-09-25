@@ -14,12 +14,14 @@ const spreadsheetId = process.env.GOOGLE_SPREADSHEET_ID;
 
 const sheetName = process.env.GOOGLE_SHEET_NAME;
 
+const DEAL_ID_COLUMN = "AR";
+
 export async function findRowByDealId(dealId) {
     const startRow = 4;
 
     const response = await sheets.spreadsheets.values.get({
         spreadsheetId,
-        range: `'${sheetName}'!BE${startRow}:BE`,
+        range: `'${sheetName}'!${DEAL_ID_COLUMN}${startRow}:${DEAL_ID_COLUMN}`,
     });
 
     const rows = response.data.values ?? [];
@@ -34,58 +36,40 @@ export async function findRowByDealId(dealId) {
 
     return index + startRow;
 }
-export async function appendDealRow({
-    dealId,
-    nombreStand,
-    feria,
-    hall,
-    numStand,
-    title,
-}) {
+export async function appendDealRow({ dealId, ...dealData }) {
     try {
-        /*
-        A  = index 0
-        B  = 1
-        C  = 2
-        D  = 3
-        E  = 4
-
-        BE = column 57 => index 56
-    */
-
-        const row = Array(57).fill("");
-
-        row[0] = nombreStand ?? "";
-        row[1] = feria ?? "";
-        row[2] = hall ?? "";
-        row[3] = numStand ?? "";
-        row[4] = title ?? "";
-
-        // technical ID
-        row[56] = dealId;
-
         const rowNumber = await getFirstVisuallyEmptyRow();
 
-        const response = await sheets.spreadsheets.values.append({
+        const data = buildDealRowData({
+            rowNumber,
+            ...dealData,
+        });
+
+        // додаємо technical Deal ID у BE
+        data.push({
+            range: `'${sheetName}'!${DEAL_ID_COLUMN}${rowNumber}`,
+            values: [[dealId]],
+        });
+
+        const response = await sheets.spreadsheets.values.batchUpdate({
             spreadsheetId,
 
-            range: `'${sheetName}'!A${rowNumber}:BE${rowNumber}`,
-
-            valueInputOption: "USER_ENTERED",
-
-            insertDataOption: "INSERT_ROWS",
-
             requestBody: {
-                values: [row],
+                valueInputOption: "USER_ENTERED",
+                data,
             },
         });
+
+        console.log(`✅ Created Google Sheet row ${rowNumber}`);
 
         return response.data;
     } catch (error) {
         console.error(
-            "google-sheets/utils: Error appending deal row:",
+            "google-sheets/utils: Error creating deal row:",
             error.message
         );
+
+        throw error;
     }
 }
 
@@ -118,34 +102,21 @@ async function getFirstVisuallyEmptyRow() {
     return startRow + rows.length;
 }
 
-export async function updateDealRow({
-    rowNumber,
-    nombreStand,
-    feria,
-    hall,
-    numStand,
-    title,
-}) {
+export async function updateDealRow({ rowNumber, ...dealData }) {
     try {
-        const response = await sheets.spreadsheets.values.update({
+        const response = await sheets.spreadsheets.values.batchUpdate({
             spreadsheetId,
 
-            range: `'${sheetName}'!A${rowNumber}:E${rowNumber}`,
-
-            valueInputOption: "USER_ENTERED",
-
             requestBody: {
-                values: [
-                    [
-                        nombreStand ?? "",
-                        feria ?? "",
-                        hall ?? "",
-                        numStand ?? "",
-                        title ?? "",
-                    ],
-                ],
+                valueInputOption: "USER_ENTERED",
+                data: buildDealRowData({
+                    rowNumber,
+                    ...dealData,
+                }),
             },
         });
+
+        console.log(`✅ Updated Google Sheet row ${rowNumber}`);
 
         return response.data;
     } catch (error) {
@@ -156,4 +127,43 @@ export async function updateDealRow({
 
         throw error;
     }
+}
+
+function buildDealRowData({
+    rowNumber,
+    nombreStand,
+    feria,
+    hall,
+    numStand,
+    title,
+    ddCalculista,
+    ddProfesion,
+    ddSuperficie,
+    cbe,
+    icn,
+    pem,
+}) {
+    return [
+        {
+            range: `'${sheetName}'!A${rowNumber}:D${rowNumber}`,
+            values: [
+                [nombreStand ?? "", feria ?? "", hall ?? "", numStand ?? ""],
+            ],
+        },
+
+        {
+            range: `'${sheetName}'!O${rowNumber}:Q${rowNumber}`,
+            values: [
+                [ddSuperficie ?? "", ddCalculista ?? "", ddProfesion ?? ""],
+            ],
+        },
+        {
+            range: `'${sheetName}'!M${rowNumber}:N${rowNumber}`,
+            values: [[cbe ?? false, icn ?? false]],
+        },
+        {
+            range: `'${sheetName}'!R${rowNumber}`,
+            values: [[`=O${rowNumber}*641*224/1000`]],
+        },
+    ];
 }
