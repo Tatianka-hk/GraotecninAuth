@@ -4,7 +4,7 @@ logs/*.jsonl
 .DS_Store
 
 credentials/
-*.json
+
 google-apps-script/
 
 node_modules/
