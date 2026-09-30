@@ -1,4 +1,5 @@
 import { google } from "googleapis";
+import { SHEETS } from "./static.js";
 
 const auth = new google.auth.GoogleAuth({
     keyFile: process.env.GOOGLE_SERVICE_ACCOUNT_FILE,
@@ -10,18 +11,14 @@ const sheets = google.sheets({
     auth,
 });
 
-const spreadsheetId = process.env.GOOGLE_SPREADSHEET_ID;
+export async function findRowByDealId(type, dealId) {
+    const config = SHEETS[type];
 
-const sheetName = process.env.GOOGLE_SHEET_NAME;
-
-const DEAL_ID_COLUMN = "AR";
-
-export async function findRowByDealId(dealId) {
-    const startRow = 4;
+    const { spreadsheetId, sheetName, dealIdColumn, startRow } = config;
 
     const response = await sheets.spreadsheets.values.get({
         spreadsheetId,
-        range: `'${sheetName}'!${DEAL_ID_COLUMN}${startRow}:${DEAL_ID_COLUMN}`,
+        range: `'${sheetName}'!${dealIdColumn}${startRow}:${dealIdColumn}`,
     });
 
     const rows = response.data.values ?? [];
@@ -36,18 +33,26 @@ export async function findRowByDealId(dealId) {
 
     return index + startRow;
 }
-export async function appendDealRow({ dealId, ...dealData }) {
-    try {
-        const rowNumber = await getFirstVisuallyEmptyRow();
 
-        const data = buildDealRowData({
+export async function appendDealRow(type, { dealId, ...dealData }) {
+    try {
+        const config = SHEETS[type];
+        console.log("config");
+        console.log(config);
+
+        const { spreadsheetId, sheetName, dealIdColumn } = config;
+        console.log(sheetName);
+
+        const rowNumber = await getFirstVisuallyEmptyRow(type);
+
+        const data = buildRowData(type, {
+            sheetName,
             rowNumber,
             ...dealData,
         });
 
-        // додаємо technical Deal ID у BE
         data.push({
-            range: `'${sheetName}'!${DEAL_ID_COLUMN}${rowNumber}`,
+            range: `'${sheetName}'!${dealIdColumn}${rowNumber}`,
             values: [[dealId]],
         });
 
@@ -60,68 +65,91 @@ export async function appendDealRow({ dealId, ...dealData }) {
             },
         });
 
-        console.log(`✅ Created Google Sheet row ${rowNumber}`);
+        console.log(`✅ ${type}: created row ${rowNumber}`);
 
         return response.data;
     } catch (error) {
+        console.error("Error appending deal row:", error.message);
+    }
+}
+
+async function getFirstVisuallyEmptyRow(type) {
+    try {
+        const config = SHEETS[type];
+
+        if (!config) {
+            throw new Error(`Unknown sheet type: ${type}`);
+        }
+
+        const { spreadsheetId, sheetName, startRow, endColumn = "BD" } = config;
+
+        console.log("getFirstVisuallyEmptyRow");
+        console.log(spreadsheetId);
+        console.log(sheetName);
+        console.log(startRow);
+        console.log(endColumn);
+
+        const response = await sheets.spreadsheets.values.get({
+            spreadsheetId,
+            range: `'${sheetName}'!A${startRow}:${endColumn}`,
+            majorDimension: "ROWS",
+            valueRenderOption: "FORMATTED_VALUE",
+        });
+
+        const rows = response.data.values ?? [];
+
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i] ?? [];
+
+            const isVisuallyEmpty = row.every(
+                (value) => String(value ?? "").trim() === ""
+            );
+
+            if (isVisuallyEmpty) {
+                return startRow + i;
+            }
+        }
+
+        return startRow + rows.length;
+    } catch (error) {
         console.error(
-            "google-sheets/utils: Error creating deal row:",
+            `google-sheets/utils: Error getting first visually empty row:`,
             error.message
         );
-
-        throw error;
     }
 }
 
-async function getFirstVisuallyEmptyRow() {
-    const startRow = 4;
-
-    const response = await sheets.spreadsheets.values.get({
-        spreadsheetId,
-        range: `'${sheetName}'!A${startRow}:BD`,
-        majorDimension: "ROWS",
-        valueRenderOption: "FORMATTED_VALUE",
-    });
-
-    const rows = response.data.values ?? [];
-
-    for (let i = 0; i < rows.length; i++) {
-        const row = rows[i] ?? [];
-
-        const isVisuallyEmpty = row.every(
-            (value) => String(value ?? "").trim() === ""
-        );
-
-        if (isVisuallyEmpty) {
-            return startRow + i;
-        }
-    }
-
-    // якщо серед отриманих рядків немає порожнього,
-    // беремо наступний
-    return startRow + rows.length;
-}
-
-export async function updateDealRow({ rowNumber, ...dealData }) {
+export async function updateDealRow(type, { rowNumber, ...dealData }) {
     try {
+        const config = SHEETS[type];
+
+        if (!config) {
+            throw new Error(`Unknown sheet type: ${type}`);
+        }
+
+        const { spreadsheetId, sheetName } = config;
+
+        const data = buildRowData(type, {
+            sheetName,
+            rowNumber,
+            ...dealData,
+        });
+
         const response = await sheets.spreadsheets.values.batchUpdate({
             spreadsheetId,
 
             requestBody: {
                 valueInputOption: "USER_ENTERED",
-                data: buildDealRowData({
-                    rowNumber,
-                    ...dealData,
-                }),
+                data,
             },
         });
 
-        console.log(`✅ Updated Google Sheet row ${rowNumber}`);
+        console.log(`✅ Updated Google Sheet row ${rowNumber} in ${type}`);
 
         return response.data;
     } catch (error) {
         console.error(
-            "google-sheets/utils: Error updating deal row:",
+            `google-sheets/utils: Error updating ${type} deal row:`,
             error.message
         );
 
@@ -129,7 +157,8 @@ export async function updateDealRow({ rowNumber, ...dealData }) {
     }
 }
 
-function buildDealRowData({
+function buildControlVisadosRowData({
+    sheetName,
     rowNumber,
     nombreStand,
     feria,
@@ -166,4 +195,77 @@ function buildDealRowData({
             values: [[`=O${rowNumber}*641*224/1000`]],
         },
     ];
+}
+function buildPrincipalAdministrationRowData({
+    sheetName,
+    rowNumber,
+    nombreStand,
+    feria,
+    hall,
+    numStand,
+    title,
+}) {
+    return [
+        {
+            range: `'${sheetName}'!A${rowNumber}:F${rowNumber}`,
+            values: [
+                [
+                    nombreStand ?? "",
+                    feria ?? "",
+                    hall ?? "",
+                    numStand ?? "",
+                    title ?? "",
+                ],
+            ],
+        },
+    ];
+}
+
+function buildRowData(type, data) {
+    switch (type) {
+        case "controlVisados":
+            return buildControlVisadosRowData(data);
+
+        case "principalAdmin":
+            return buildPrincipalAdministrationRowData(data);
+
+        default:
+            throw new Error(`Unknown sheet type: ${type}`);
+    }
+}
+
+export async function markDealDeleted(type, dealId) {
+    const config = SHEETS[type];
+
+    if (!config) {
+        throw new Error(`Unknown sheet type: ${type}`);
+    }
+
+    const { spreadsheetId, sheetName, statusColumn } = config;
+
+    const rowNumber = await findRowByDealId(type, dealId);
+
+    if (!rowNumber) {
+        console.log(`Deal #${dealId}: row not found in ${type}`);
+
+        return null;
+    }
+
+    await sheets.spreadsheets.values.update({
+        spreadsheetId,
+
+        range: `'${sheetName}'!${statusColumn}${rowNumber}`,
+
+        valueInputOption: "USER_ENTERED",
+
+        requestBody: {
+            values: [["DELETED"]],
+        },
+    });
+
+    console.log(
+        `🗑️ Deal #${dealId} marked as DELETED in ${type}, row ${rowNumber}`
+    );
+
+    return rowNumber;
 }
