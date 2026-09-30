@@ -12,7 +12,7 @@
     },
     "scripts": {
         "dev": "node --watch --env-file=.env src/server.js",
-        "start": "node --env-file=.env src/server.js",
+        "start": "node src/server.js",
         "register:webhooks": "node --env-file=.env scripts/register-webhooks.js",
         "find:deal-fields": "node --env-file=.env scripts/find-deal-fields.js",
         "test": "node --test"
