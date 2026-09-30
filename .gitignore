@@ -1,0 +1,10 @@
+.env
+logs/*.jsonl
+!logs/.gitkeep
+.DS_Store
+
+credentials/
+*.json
+google-apps-script/
+
+node_modules/
