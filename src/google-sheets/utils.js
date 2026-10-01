@@ -233,7 +233,6 @@ function buildRowData(type, data) {
             throw new Error(`Unknown sheet type: ${type}`);
     }
 }
-
 export async function markDealDeleted(type, dealId) {
     const config = SHEETS[type];
 
@@ -241,31 +240,77 @@ export async function markDealDeleted(type, dealId) {
         throw new Error(`Unknown sheet type: ${type}`);
     }
 
-    const { spreadsheetId, sheetName, statusColumn } = config;
+    const { spreadsheetId, sheetName } = config;
 
     const rowNumber = await findRowByDealId(type, dealId);
 
     if (!rowNumber) {
         console.log(`Deal #${dealId}: row not found in ${type}`);
-
         return null;
     }
 
-    await sheets.spreadsheets.values.update({
+    // Отримуємо sheetId і кількість колонок
+    const spreadsheet = await sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: "sheets.properties",
+    });
+
+    const sheet = spreadsheet.data.sheets.find(
+        (item) => item.properties.title === sheetName
+    );
+
+    if (!sheet) {
+        throw new Error(`Sheet "${sheetName}" not found`);
+    }
+
+    const sheetId = sheet.properties.sheetId;
+    const columnCount = sheet.properties.gridProperties.columnCount;
+
+    // Фарбуємо весь рядок у червоний
+    await sheets.spreadsheets.batchUpdate({
         spreadsheetId,
 
-        range: `'${sheetName}'!${statusColumn}${rowNumber}`,
-
-        valueInputOption: "USER_ENTERED",
-
         requestBody: {
-            values: [["DELETED"]],
+            requests: [
+                {
+                    repeatCell: {
+                        range: {
+                            sheetId,
+
+                            // Google API використовує index з 0
+                            startRowIndex: rowNumber - 1,
+                            endRowIndex: rowNumber,
+
+                            startColumnIndex: 0,
+                            endColumnIndex: columnCount,
+                        },
+
+                        cell: {
+                            userEnteredFormat: {
+                                backgroundColor: {
+                                    red: 1,
+                                    green: 0,
+                                    blue: 0,
+                                },
+
+                                textFormat: {
+                                    foregroundColor: {
+                                        red: 1,
+                                        green: 1,
+                                        blue: 1,
+                                    },
+                                },
+                            },
+                        },
+
+                        fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.foregroundColor",
+                    },
+                },
+            ],
         },
     });
 
-    console.log(
-        `🗑️ Deal #${dealId} marked as DELETED in ${type}, row ${rowNumber}`
-    );
+    console.log(`🗑️ Deal #${dealId} marked red in ${type}, row ${rowNumber}`);
 
     return rowNumber;
 }
