@@ -4,6 +4,8 @@ import {
     updateDealRow,
     findRowByDealId,
     markDealDeleted,
+    getTargetSheetName,
+    ensureSheetExists,
 } from "../google-sheets/utils.js";
 import { sheetTypes } from "../google-sheets/static.js";
 
@@ -33,9 +35,25 @@ async function handleDealCreated(deal) {
     try {
         console.log(`Creating Google Sheet row for Deal #${deal.id}`);
         const parsedDeal = await parseDealData(deal);
+        const dynamicSheetName = getTargetSheetName(
+            parsedDeal.feria,
+            parsedDeal.year
+        );
+        if (!dynamicSheetName) {
+            throw new Error("Invalid feria or year");
+        }
 
-        await appendDealRow("controlVisados", parsedDeal);
-        await appendDealRow("principalAdmin", parsedDeal);
+        const sheetName1 = await ensureSheetExists(
+            "controlVisados",
+            dynamicSheetName
+        );
+        const sheetName2 = await ensureSheetExists(
+            "principalAdmin",
+            dynamicSheetName
+        );
+
+        await appendDealRow("controlVisados", sheetName1, parsedDeal);
+        await appendDealRow("principalAdmin", sheetName2, parsedDeal);
 
         console.log(`✅ Created Google Sheet row for Deal #${deal.id}`);
     } catch (error) {
@@ -47,9 +65,17 @@ async function handleDealChanged(deal) {
     try {
         console.log(`Updating Google Sheet row for Deal #${deal.id}`);
         const parsedDeal = await parseDealData(deal);
-
+        const dynamicSheetName = getTargetSheetName(
+            parsedDeal.feria,
+            parsedDeal.year
+        );
+        if (!dynamicSheetName) {
+            throw new Error("Invalid feria or year");
+        }
         for (const type of sheetTypes) {
-            const rowNumber = await findRowByDealId(type, deal.id);
+            const sheetName = await ensureSheetExists(type, dynamicSheetName);
+            const rowNumber = await findRowByDealId(type, deal.id, sheetName);
+            console.log(`Updating ${type}, row ${rowNumber}, Deal #${deal.id}`);
 
             if (!rowNumber) {
                 console.log(`Deal #${deal.id}: row not found in ${type}`);
@@ -57,7 +83,7 @@ async function handleDealChanged(deal) {
                 continue;
             }
 
-            await updateDealRow(type, {
+            await updateDealRow(type, sheetName, {
                 rowNumber,
                 ...parsedDeal,
             });
@@ -80,8 +106,18 @@ async function handleDealDeleted(meta, previous) {
             throw new Error("Deleted Deal ID not found");
         }
 
+        const parsedDeal = await parseDealData(previous);
+
+        const dynamicSheetName = getTargetSheetName(
+            parsedDeal.feria,
+            parsedDeal.year
+        );
+        if (!dynamicSheetName) {
+            throw new Error("Invalid feria or year");
+        }
         for (const type of sheetTypes) {
-            await markDealDeleted(type, dealId);
+            const sheetName = await ensureSheetExists(type, dynamicSheetName);
+            await markDealDeleted(type, sheetName, dealId);
         }
     } catch (error) {
         console.error("Error handling deal delete:", error.message);

@@ -7,4 +7,11 @@ export const PIPEDRIVE_FIELDS = {
     "DD Calculista": "a2d42074d203dd738f726730ce79deb6136a8cc8",
     "DD Superficie": "d2eb3ac7a58e6eec239e9916547b2f76b8d4191a",
     "Tipo Sala Total": "b91fdf8173a6e436d5bd1a481c2823d633e9f388",
+    "Complex Structures": "4b5da677b104e9c55ecc6cd78bf6146c76b1e7a1",
+    año: "cfc31121c81f8f7338c88516c223195dd06d89b6",
+    "Billing Contact": "707bff8dfcad788ac7e625d3a873dcaae1c41f9e",
+    "R Rigging Points": "c711e68beb2b7a9905a77d2e57bc47039f2a2515",
+    "O Superfície": "724c781c66874ef503bd3bc8e8b2a9598cc0991a",
 };
+
+export const ALLOWED_FERIAS = new Set(["MWC", "4Y4N", "ISE", "IGB", "ICE"]);

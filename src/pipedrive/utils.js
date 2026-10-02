@@ -97,12 +97,16 @@ export async function parseDealData(deal) {
         hall = hallLabels.filter(Boolean).join(", ");
     }
 
+    const billingContact = getCustomFieldValue(
+        deal,
+        PIPEDRIVE_FIELDS["Billing Contact"]
+    );
+
     // ================= DOUBLE DECK =================
 
     let ddCalculista = "";
     let ddCalculistaField =
         deal.custom_fields?.[PIPEDRIVE_FIELDS["DD Calculista"]];
-    console.log(ddCalculistaField);
     if (ddCalculistaField?.id) {
         ddCalculista = await getOptionLabel(
             PIPEDRIVE_FIELDS["DD Calculista"],
@@ -154,6 +158,42 @@ export async function parseDealData(deal) {
         icn = true;
     }
 
+    const yearField = deal.custom_fields?.[PIPEDRIVE_FIELDS.año];
+
+    // ================= YEAR =================
+    let year = "";
+    if (yearField?.id) {
+        year = await getOptionLabel(PIPEDRIVE_FIELDS.año, yearField.id);
+    }
+
+    // ================= COMPLEX STRUCTURES =================
+
+    const complexStructuresField =
+        deal.custom_fields?.[PIPEDRIVE_FIELDS["Complex Structures"]];
+
+    let complexStructures = "";
+
+    if (complexStructuresField?.values?.length) {
+        complexStructures = await Promise.all(
+            complexStructuresField.values.map((option) =>
+                getOptionLabel(
+                    PIPEDRIVE_FIELDS["Complex Structures"],
+                    option.id
+                )
+            )
+        );
+    }
+
+    const riggingPoints = getCustomFieldValue(
+        deal,
+        PIPEDRIVE_FIELDS["R Rigging Points"]
+    );
+
+    const outdoorSurface = getCustomFieldValue(
+        deal,
+        PIPEDRIVE_FIELDS["O Superfície"]
+    );
+
     console.log(
         "\n",
         "nombreStand: ",
@@ -182,7 +222,23 @@ export async function parseDealData(deal) {
         "\n",
         "icn:",
         icn,
-        "\n"
+        "\n",
+        "year:",
+        year,
+        "\n",
+
+        "complexStructures:",
+        complexStructures,
+        "\n",
+        "billingContact:",
+        billingContact,
+        "\n",
+
+        "riggingPoints:",
+        riggingPoints,
+        "\n",
+        "outdoorSurface:",
+        outdoorSurface
     );
 
     return {
@@ -200,5 +256,11 @@ export async function parseDealData(deal) {
 
         cbe,
         icn,
+
+        year,
+        complexStructures,
+        billingContact,
+        riggingPoints,
+        outdoorSurface,
     };
 }

@@ -1,5 +1,6 @@
 import { google } from "googleapis";
-import { SHEETS } from "./static.js";
+import { SHEETS, templateNameSheet } from "./static.js";
+import { ALLOWED_FERIAS } from "../pipedrive/static.js";
 
 const auth = new google.auth.GoogleAuth({
     keyFile: process.env.GOOGLE_SERVICE_ACCOUNT_FILE,
@@ -11,10 +12,10 @@ const sheets = google.sheets({
     auth,
 });
 
-export async function findRowByDealId(type, dealId) {
+export async function findRowByDealId(type, dealId, sheetName) {
     const config = SHEETS[type];
 
-    const { spreadsheetId, sheetName, dealIdColumn, startRow } = config;
+    const { spreadsheetId, dealIdColumn, startRow } = config;
 
     const response = await sheets.spreadsheets.values.get({
         spreadsheetId,
@@ -34,16 +35,13 @@ export async function findRowByDealId(type, dealId) {
     return index + startRow;
 }
 
-export async function appendDealRow(type, { dealId, ...dealData }) {
+export async function appendDealRow(type, sheetName, { dealId, ...dealData }) {
     try {
         const config = SHEETS[type];
-        console.log("config");
-        console.log(config);
 
-        const { spreadsheetId, sheetName, dealIdColumn } = config;
-        console.log(sheetName);
+        const { spreadsheetId, dealIdColumn } = config;
 
-        const rowNumber = await getFirstVisuallyEmptyRow(type);
+        const rowNumber = await getFirstVisuallyEmptyRow(type, sheetName);
 
         const data = buildRowData(type, {
             sheetName,
@@ -73,7 +71,7 @@ export async function appendDealRow(type, { dealId, ...dealData }) {
     }
 }
 
-async function getFirstVisuallyEmptyRow(type) {
+async function getFirstVisuallyEmptyRow(type, sheetName) {
     try {
         const config = SHEETS[type];
 
@@ -81,13 +79,7 @@ async function getFirstVisuallyEmptyRow(type) {
             throw new Error(`Unknown sheet type: ${type}`);
         }
 
-        const { spreadsheetId, sheetName, startRow, endColumn = "BD" } = config;
-
-        console.log("getFirstVisuallyEmptyRow");
-        console.log(spreadsheetId);
-        console.log(sheetName);
-        console.log(startRow);
-        console.log(endColumn);
+        const { spreadsheetId, startRow, endColumn = "BD" } = config;
 
         const response = await sheets.spreadsheets.values.get({
             spreadsheetId,
@@ -119,7 +111,11 @@ async function getFirstVisuallyEmptyRow(type) {
     }
 }
 
-export async function updateDealRow(type, { rowNumber, ...dealData }) {
+export async function updateDealRow(
+    type,
+    sheetName,
+    { rowNumber, ...dealData }
+) {
     try {
         const config = SHEETS[type];
 
@@ -127,7 +123,7 @@ export async function updateDealRow(type, { rowNumber, ...dealData }) {
             throw new Error(`Unknown sheet type: ${type}`);
         }
 
-        const { spreadsheetId, sheetName } = config;
+        const { spreadsheetId } = config;
 
         const data = buildRowData(type, {
             sheetName,
@@ -171,6 +167,7 @@ function buildControlVisadosRowData({
     cbe,
     icn,
     pem,
+    complexStructures,
 }) {
     return [
         {
@@ -194,6 +191,20 @@ function buildControlVisadosRowData({
             range: `'${sheetName}'!R${rowNumber}`,
             values: [[`=O${rowNumber}*641*224/1000`]],
         },
+        {
+            range: `'${sheetName}'!E${rowNumber}`,
+            values: [[complexStructures?.includes("Rigging") ? "R-CS" : ""]],
+        },
+        {
+            range: `'${sheetName}'!F${rowNumber}`,
+            values: [
+                [complexStructures?.includes("Double Deck") ? "D-CS" : ""],
+            ],
+        },
+        {
+            range: `'${sheetName}'!K${rowNumber}`,
+            values: [[complexStructures?.includes("Outdoor") ? "E-CS" : ""]],
+        },
     ];
 }
 function buildPrincipalAdministrationRowData({
@@ -204,6 +215,10 @@ function buildPrincipalAdministrationRowData({
     hall,
     numStand,
     title,
+    billingContact,
+    riggingPoints,
+    ddSuperficie,
+    outdoorSurface,
 }) {
     return [
         {
@@ -215,8 +230,21 @@ function buildPrincipalAdministrationRowData({
                     hall ?? "",
                     numStand ?? "",
                     title ?? "",
+                    billingContact ?? "",
                 ],
             ],
+        },
+        {
+            range: `'${sheetName}'!G${rowNumber}`,
+            values: [[riggingPoints ? riggingPoints : ""]],
+        },
+        {
+            range: `'${sheetName}'!H${rowNumber}`,
+            values: [[ddSuperficie ? ddSuperficie : ""]],
+        },
+        {
+            range: `'${sheetName}'!M${rowNumber}`,
+            values: [[outdoorSurface ? outdoorSurface : ""]],
         },
     ];
 }
@@ -233,23 +261,22 @@ function buildRowData(type, data) {
             throw new Error(`Unknown sheet type: ${type}`);
     }
 }
-export async function markDealDeleted(type, dealId) {
+export async function markDealDeleted(type, sheetName, dealId) {
     const config = SHEETS[type];
 
     if (!config) {
         throw new Error(`Unknown sheet type: ${type}`);
     }
 
-    const { spreadsheetId, sheetName } = config;
+    const { spreadsheetId } = config;
 
-    const rowNumber = await findRowByDealId(type, dealId);
+    const rowNumber = await findRowByDealId(type, dealId, sheetName);
 
     if (!rowNumber) {
         console.log(`Deal #${dealId}: row not found in ${type}`);
         return null;
     }
 
-    // Отримуємо sheetId і кількість колонок
     const spreadsheet = await sheets.spreadsheets.get({
         spreadsheetId,
         fields: "sheets.properties",
@@ -266,7 +293,6 @@ export async function markDealDeleted(type, dealId) {
     const sheetId = sheet.properties.sheetId;
     const columnCount = sheet.properties.gridProperties.columnCount;
 
-    // Фарбуємо весь рядок у червоний
     await sheets.spreadsheets.batchUpdate({
         spreadsheetId,
 
@@ -277,7 +303,6 @@ export async function markDealDeleted(type, dealId) {
                         range: {
                             sheetId,
 
-                            // Google API використовує index з 0
                             startRowIndex: rowNumber - 1,
                             endRowIndex: rowNumber,
 
@@ -313,4 +338,75 @@ export async function markDealDeleted(type, dealId) {
     console.log(`🗑️ Deal #${dealId} marked red in ${type}, row ${rowNumber}`);
 
     return rowNumber;
+}
+
+export function getTargetSheetName(feria, year = new Date().getFullYear()) {
+    if (!feria) return null;
+
+    const feriaCode = String(feria)
+        .trim()
+        .toUpperCase()
+        .replace(/\s+\d{2,4}$/, "");
+
+    if (!ALLOWED_FERIAS.has(feriaCode)) {
+        return null;
+    }
+
+    const shortYear = String(year).slice(-2);
+
+    return `${feriaCode} ${shortYear}`;
+}
+
+export async function ensureSheetExists(type, sheetName) {
+    const config = SHEETS[type];
+    if (!config) {
+        throw new Error(`Unknown sheet type: ${type}`);
+    }
+
+    if (type === "principalAdmin") {
+        console.log(`✅ Sheet "${sheetName}" in principalAdmin already exists`);
+        return config.sheetName;
+    }
+
+    const { spreadsheetId } = config;
+
+    const spreadsheet = await sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: "sheets.properties",
+    });
+
+    const existingSheet = spreadsheet.data.sheets?.find(
+        (sheet) => sheet.properties.title === sheetName
+    );
+
+    if (existingSheet) {
+        console.log(`✅ Sheet "${sheetName}" already exists`);
+        return sheetName;
+    }
+
+    const templateSheet = spreadsheet.data.sheets?.find(
+        (sheet) => sheet.properties.title === templateNameSheet
+    );
+    if (!templateSheet) {
+        throw new Error(`Template sheet "${templateNameSheet}" not found`);
+    }
+    await sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
+
+        requestBody: {
+            requests: [
+                {
+                    duplicateSheet: {
+                        sourceSheetId: templateSheet.properties.sheetId,
+
+                        newSheetName: sheetName,
+                    },
+                },
+            ],
+        },
+    });
+
+    console.log(`✅ Created new tab: ${sheetName}`);
+
+    return sheetName;
 }
