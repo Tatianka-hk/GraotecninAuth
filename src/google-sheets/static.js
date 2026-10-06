@@ -2,7 +2,7 @@ export const SHEETS = {
     controlVisados: {
         spreadsheetId: process.env.CONTROL_VISADOS_SPREADSHEET_ID,
         sheetName: process.env.CONTROL_VISADOS_SHEET_NAME,
-        dealIdColumn: "AT",
+        dealIdColumn: "AX",
         statusColumn: "AS",
         startRow: 4,
     },

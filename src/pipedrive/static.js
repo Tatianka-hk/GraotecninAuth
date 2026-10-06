@@ -14,4 +14,4 @@ export const PIPEDRIVE_FIELDS = {
     "O Superfície": "724c781c66874ef503bd3bc8e8b2a9598cc0991a",
 };
 
-export const ALLOWED_FERIAS = new Set(["MWC", "4YFN", "ISE", "IGB", "ICE"]);
+export const ALLOWED_FERIAS = new Set(["MWC", "4YFN", "ISE", "IGBA", "ICE"]);

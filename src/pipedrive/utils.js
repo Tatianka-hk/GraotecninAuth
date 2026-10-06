@@ -71,6 +71,8 @@ export function getCustomFieldValue(deal, key) {
 export async function parseDealData(deal) {
     // ================= GENERAL INFORMATION =================
 
+    const title = deal.title;
+
     const nombreStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.nombreStand);
 
     const numStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.numStand);
@@ -196,6 +198,9 @@ export async function parseDealData(deal) {
 
     console.log(
         "\n",
+        "title:",
+        title,
+        "\n",
         "nombreStand: ",
         nombreStand,
         "\n",
@@ -243,7 +248,7 @@ export async function parseDealData(deal) {
 
     return {
         dealId: deal.id,
-
+        title,
         nombreStand,
         feria,
         hall,

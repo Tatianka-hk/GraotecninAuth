@@ -156,11 +156,12 @@ export async function updateDealRow(
 function buildControlVisadosRowData({
     sheetName,
     rowNumber,
+    title,
     nombreStand,
     feria,
     hall,
     numStand,
-    title,
+
     ddCalculista,
     ddProfesion,
     ddSuperficie,
@@ -173,7 +174,7 @@ function buildControlVisadosRowData({
         {
             range: `'${sheetName}'!A${rowNumber}:D${rowNumber}`,
             values: [
-                [nombreStand ?? "", feria ?? "", hall ?? "", numStand ?? ""],
+                [title ?? "", feria ?? "", numStand ?? "", nombreStand ?? ""],
             ],
         },
 
@@ -347,8 +348,7 @@ export function getTargetSheetName(feria, year = new Date().getFullYear()) {
         .trim()
         .toUpperCase()
         .replace(/\s+\d{2,4}$/, "");
-
-    if (!ALLOWED_FERIAS.has(feriaCode)) {
+    if (!ALLOWED_FERIAS.has(feriaCode) || Number(year) !== 2027) {
         return null;
     }
 
