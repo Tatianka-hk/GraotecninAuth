@@ -52,6 +52,18 @@ async function handleDealCreated(deal) {
             dynamicSheetName
         );
 
+        const existingRow = await findRowByDealId(
+            "controlVisados",
+            deal.id,
+            sheetName1
+        );
+
+        if (existingRow) {
+            throw new Error(
+                `Deal #${deal.id} already exists in Google Sheet "${sheetName1}"`
+            );
+        }
+
         await appendDealRow("controlVisados", sheetName1, parsedDeal);
         await appendDealRow("principalAdmin", sheetName2, parsedDeal);
 
