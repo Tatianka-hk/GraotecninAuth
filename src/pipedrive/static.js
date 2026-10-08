@@ -12,6 +12,7 @@ export const PIPEDRIVE_FIELDS = {
     "Billing Contact": "707bff8dfcad788ac7e625d3a873dcaae1c41f9e",
     "R Rigging Points": "c711e68beb2b7a9905a77d2e57bc47039f2a2515",
     "O Superfície": "724c781c66874ef503bd3bc8e8b2a9598cc0991a",
+    "Payment Status": "d3a1d1b0446eeb2f75edc581c67079495f5c9e20",
 };
 
 export const ALLOWED_FERIAS = new Set(["MWC", "4YFN", "ISE", "IGBA", "ICE"]);

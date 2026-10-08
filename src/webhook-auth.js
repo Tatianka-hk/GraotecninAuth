@@ -61,7 +61,7 @@ function authorizeGoogleSheets(req) {
         return true;
     }
 
-    const receivedSecret = req.headers["x-google-sheets-secret"];
+    const receivedSecret = req.headers["authorization"].split(" ")[1];
 
     return safeEqual(receivedSecret, expectedSecret);
 }

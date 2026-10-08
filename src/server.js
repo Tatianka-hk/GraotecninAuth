@@ -1,6 +1,7 @@
 import http from "node:http";
 import { parseJsonBody } from "./parse-json.js";
 import { handlePipedriveWebhook } from "./pipedrive/handlers.js";
+import { handleGoogleSheetsWebhook } from "./google-sheets/handlers.js";
 import { isWebhookAuthorized } from "./webhook-auth.js";
 
 const port = Number(process.env.PORT || 3000);

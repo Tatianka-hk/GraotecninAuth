@@ -54,6 +54,28 @@ export async function getOptionLabel(key, optionId) {
     return option?.label ?? null;
 }
 
+export async function getOptionId(key, label) {
+    const fields = await getDealFields();
+
+    const field = fields.find((field) => {
+        const fieldKey = field.key ?? field.field_code;
+
+        return fieldKey === key;
+    });
+
+    if (!field) {
+        return null;
+    }
+
+    const option = field.options?.find(
+        (option) =>
+            String(option.label).trim().toLowerCase() ===
+            String(label).trim().toLowerCase()
+    );
+
+    return option?.id ?? null;
+}
+
 export function getCustomFieldValue(deal, key) {
     const field = deal.custom_fields?.[key];
 
@@ -268,4 +290,49 @@ export async function parseDealData(deal) {
         riggingPoints,
         outdoorSurface,
     };
+}
+
+export async function updateDealFacturacion(dealId, status) {
+    const apiToken = process.env.PIPEDRIVE_API_TOKEN;
+
+    const fieldKey = PIPEDRIVE_FIELDS["Payment Status"];
+
+    const optionId = await getOptionId(fieldKey, status);
+
+    if (!optionId) {
+        throw new Error(`Payment Status option "${status}" not found`);
+    }
+
+    console.log(
+        `Updating Deal #${dealId}: Payment Status → ${status} (${optionId})`
+    );
+
+    const response = await fetch(
+        `https://api.pipedrive.com/api/v2/deals/${dealId}`,
+        {
+            method: "PATCH",
+
+            headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "x-api-token": apiToken,
+            },
+
+            body: JSON.stringify({
+                custom_fields: {
+                    [fieldKey]: optionId,
+                },
+            }),
+        }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+        throw new Error(`Pipedrive update failed: ${JSON.stringify(result)}`);
+    }
+
+    console.log(`✅ Deal #${dealId}: Payment Status = ${status}`);
+
+    return result.data;
 }
