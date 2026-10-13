@@ -1,6 +1,9 @@
 import http from "node:http";
 import { parseJsonBody } from "./parse-json.js";
-import { handlePipedriveWebhook } from "./pipedrive/handlers.js";
+import {
+    handlePipedriveWebhook,
+    handlePandaDocDownloadWebhook,
+} from "./pipedrive/handlers.js";
 import { handleGoogleSheetsWebhook } from "./google-sheets/handlers.js";
 import { isWebhookAuthorized } from "./webhook-auth.js";
 
@@ -41,6 +44,27 @@ const server = http.createServer(async (req, res) => {
         try {
             const payload = await parseJsonBody(req);
             await handlePipedriveWebhook(payload);
+
+            // Pipedrive needs a successful 2xx response after delivery.
+            return sendJson(res, 200, {
+                ok: true,
+            });
+        } catch (error) {
+            console.error("[WEBHOOK ERROR]", error);
+            return sendJson(res, error.statusCode || 500, {
+                ok: false,
+                error: error.message || "Internal Server Error",
+            });
+        }
+    }
+
+    if (
+        req.method === "POST" &&
+        url.pathname === "/webhooks/pipedrive/descargar"
+    ) {
+        try {
+            const payload = await parseJsonBody(req);
+            await handlePandaDocDownloadWebhook(payload);
 
             // Pipedrive needs a successful 2xx response after delivery.
             return sendJson(res, 200, {

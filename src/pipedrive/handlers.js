@@ -135,3 +135,22 @@ async function handleDealDeleted(meta, previous) {
         console.error("Error handling deal delete:", error.message);
     }
 }
+
+export async function handlePandaDocDownloadWebhook(payload) {
+    const { meta, data, previous } = payload;
+
+    if (meta?.action !== "change") {
+        return;
+    }
+
+    const dealId = data?.id ?? meta?.entity_id;
+
+    if (!dealId) {
+        console.log("[PANDADOC] Deal ID missing");
+        return;
+    }
+
+    console.log("[PANDADOC] Deal changed:", dealId);
+    console.log("[PANDADOC] Current data:", data);
+    console.log("[PANDADOC] Previous data:", previous);
+}
