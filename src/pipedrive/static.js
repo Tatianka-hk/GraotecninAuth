@@ -13,6 +13,19 @@ export const PIPEDRIVE_FIELDS = {
     "R Rigging Points": "c711e68beb2b7a9905a77d2e57bc47039f2a2515",
     "O Superfície": "724c781c66874ef503bd3bc8e8b2a9598cc0991a",
     "Payment Status": "d3a1d1b0446eeb2f75edc581c67079495f5c9e20",
+    "Descarga PandaDoc": "f71b3ec7b885f281986bd18a82ebee8f10c5c1cf",
 };
 
+export const TO_DOWNLOAD_STATUS = "Descargar";
+export const TO_DOWNLOAD_FIELD = "Descarga PandaDoc";
+export const FERIA_FIELD = "feria";
+
 export const ALLOWED_FERIAS = new Set(["MWC", "4YFN", "ISE", "IGBA", "ICE"]);
+
+export const DOCUMENT_DOWNLOAD_STATUSES = {
+    Pendiente: 1393,
+    Descargar: 1394,
+    Procesando: 1395,
+    Descargado: 1396,
+    Error: 1397,
+};

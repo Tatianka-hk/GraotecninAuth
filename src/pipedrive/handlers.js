@@ -8,6 +8,12 @@ import {
     ensureSheetExists,
 } from "../google-sheets/utils.js";
 import { sheetTypes } from "../google-sheets/static.js";
+import {
+    validateWebhookPayload,
+    setDocumentDownloadStatus,
+    getDealFileNamesInPipedrive,
+} from "./download-file-utils.js";
+import { DOCUMENT_DOWNLOAD_STATUSES } from "./static.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -139,18 +145,41 @@ async function handleDealDeleted(meta, previous) {
 export async function handlePandaDocDownloadWebhook(payload) {
     const { meta, data, previous } = payload;
 
-    if (meta?.action !== "change") {
+    const isValidated = await validateWebhookPayload(meta, data, previous);
+
+    if (!isValidated) {
+        console.log("[PANDADOC] Invalid webhook payload");
         return;
     }
 
     const dealId = data?.id ?? meta?.entity_id;
 
-    if (!dealId) {
-        console.log("[PANDADOC] Deal ID missing");
-        return;
-    }
-
     console.log("[PANDADOC] Deal changed:", dealId);
-    console.log("[PANDADOC] Current data:", data);
-    console.log("[PANDADOC] Previous data:", previous);
+
+    await setDocumentDownloadStatus(
+        dealId,
+        DOCUMENT_DOWNLOAD_STATUSES.Pendiente
+    );
+    console.log(" STATUS UPDATED TO: Pendiente");
+    try {
+        const files = await getDealFileNamesInPipedrive(dealId);
+
+        console.log(files);
+        // TODO: Find and download PandaDoc documents
+
+        await setDocumentDownloadStatus(
+            dealId,
+            DOCUMENT_DOWNLOAD_STATUSES.Descargado
+        );
+    } catch (error) {
+        console.error(
+            "Error in handling PandaDoc download webhook:",
+            error.message
+        );
+        await setDocumentDownloadStatus(
+            dealId,
+            DOCUMENT_DOWNLOAD_STATUSES.Error
+        );
+        throw error;
+    }
 }
