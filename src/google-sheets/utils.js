@@ -410,3 +410,36 @@ export async function ensureSheetExists(type, sheetName) {
 
     return sheetName;
 }
+
+export async function setCSCreatedTrue(dealId) {
+    const type = "principalAdmin";
+    const config = SHEETS[type];
+    if (!config) {
+        throw new Error(`Unknown sheet type: ${type}`);
+    }
+
+    const { spreadsheetId, sheetName } = config;
+
+    const row = await findRowByDealId(type, dealId, sheetName);
+
+    if (!row) {
+        throw new Error(`Deal #${dealId} not found in ${sheetName}`);
+    }
+
+    const range = `'${sheetName.replace(/'/g, "''")}'!P${row}`;
+
+    await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range,
+        valueInputOption: "USER_ENTERED",
+        requestBody: {
+            values: [[true]],
+        },
+    });
+
+    console.log(
+        `[GOOGLE SHEETS] CS CREADO = TRUE, deal #${dealId}, row ${row}`
+    );
+
+    return { dealId, row, column: "P", value: true };
+}

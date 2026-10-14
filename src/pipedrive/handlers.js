@@ -6,14 +6,20 @@ import {
     markDealDeleted,
     getTargetSheetName,
     ensureSheetExists,
+    setCSCreatedTrue,
 } from "../google-sheets/utils.js";
 import { sheetTypes } from "../google-sheets/static.js";
 import {
     validateWebhookPayload,
     setDocumentDownloadStatus,
     getDealFileNamesInPipedrive,
+    transferPandaDocDocuments,
 } from "./download-file-utils.js";
 import { DOCUMENT_DOWNLOAD_STATUSES } from "./static.js";
+import {
+    searchInPandaDocDocuments,
+    getDealDocumentsInPandaDoc,
+} from "../panda-doc/utils.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -162,11 +168,35 @@ export async function handlePandaDocDownloadWebhook(payload) {
     );
     console.log(" STATUS UPDATED TO: Pendiente");
     try {
-        const files = await getDealFileNamesInPipedrive(dealId);
+        // const files = await getDealFileNamesInPipedrive(dealId, data);
+        // console.log(files);
 
-        console.log(files);
-        // TODO: Find and download PandaDoc documents
+        // for (let file in files) {
+        //     const result = await searchInPandaDocDocuments(file);
 
+        //     console.log(`[PANDADOC] Deal ${dealId}:`, result.documents);
+        //     const transfer = await transferPandaDocDocuments(
+        //         result.documents,
+        //         process.env.GOOGLE_DRIVE_FOLDER_ID
+        //     );
+        //     console.log("[PANDADOC] Transfer result:", transfer);
+        // }
+
+        const documents = await getDealDocumentsInPandaDoc(dealId);
+
+        console.log(
+            "[PIPEDRIVE] Found",
+            documents.length,
+            "documents for deal",
+            dealId
+        );
+
+        const transfer = await transferPandaDocDocuments(
+            documents,
+            process.env.GOOGLE_DRIVE_FOLDER_ID
+        );
+        console.log("[PANDADOC] Transfer result:", transfer);
+        await setCSCreatedTrue(dealId);
         await setDocumentDownloadStatus(
             dealId,
             DOCUMENT_DOWNLOAD_STATUSES.Descargado

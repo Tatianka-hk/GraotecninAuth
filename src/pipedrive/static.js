@@ -29,3 +29,20 @@ export const DOCUMENT_DOWNLOAD_STATUSES = {
     Descargado: 1396,
     Error: 1397,
 };
+
+export const DOCUMENT_MAPPING = {
+    Rigging: ["_R_CS"],
+    "Over 4": ["_OV4_CS"],
+    "Over 5": ["_OV5_CS"],
+    Carpa: ["_CExt_"],
+    Grada: ["_GrandStand_CS"],
+    Tarima: ["_Platforms_CS"],
+    Special: ["_S_CS"],
+    "Double Deck": ["_DD_PEM", "_DD_IT", "_DD_CS"],
+};
+
+export const ROOM_MAPPING = {
+    "Sala Tipo A": ["_ICN_", "_CBE_"],
+    "Sala Tipo B": ["_ICN_", "_CBE_"],
+    "Sala Tipo C": ["_ICN_"],
+};
