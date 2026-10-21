@@ -2,7 +2,7 @@ import { getCustomFieldValue, getOptionLabel } from "./utils.js";
 
 import {
     PIPEDRIVE_FIELDS,
-    CS_CREATED_STAGE_ID,
+    CS_GENERATED_STAGE_ID,
     ALLOWED_FERIAS,
     FERIA_FIELD,
     ROOM_MAPPING,
@@ -29,14 +29,17 @@ export const validateWebhookPayload = async (meta, data, previous) => {
     }
 
     // Validate stage configuration
-    if (!Number.isInteger(CS_CREATED_STAGE_ID) || CS_CREATED_STAGE_ID <= 0) {
-        throw new Error("Invalid CS_CREATED_STAGE_ID");
+    if (
+        !Number.isInteger(CS_GENERATED_STAGE_ID) ||
+        CS_GENERATED_STAGE_ID <= 0
+    ) {
+        throw new Error("Invalid CS_GENERATED_STAGE_ID");
     }
 
     // Validate current stage
     const currentStageId = data?.stage_id;
 
-    if (Number(currentStageId) !== CS_CREATED_STAGE_ID) {
+    if (Number(currentStageId) !== CS_GENERATED_STAGE_ID) {
         console.log("[PANDADOC] Deal is not in CS Created");
         return false;
     }
@@ -49,7 +52,7 @@ export const validateWebhookPayload = async (meta, data, previous) => {
         return false;
     }
 
-    if (Number(previousStageId) === CS_CREATED_STAGE_ID) {
+    if (Number(previousStageId) === CS_GENERATED_STAGE_ID) {
         console.log("[PANDADOC] Deal already in CS Created");
         return false;
     }

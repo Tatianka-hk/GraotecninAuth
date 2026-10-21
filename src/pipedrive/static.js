@@ -40,6 +40,6 @@ export const CS_CREATED_STAGE_ID = Number(
     process.env.PIPEDRIVE_CS_CREATED_STAGE_ID
 );
 
-export const CS_SAVED_STAGE_ID = Number(
-    process.env.PIPEDRIVE_SAVED_CS_STAGE_ID
+export const CS_GENERATED_STAGE_ID = Number(
+    process.env.PIPEDRIVE_GENERATE_CS_STAGE_ID
 );

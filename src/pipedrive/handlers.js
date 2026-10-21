@@ -177,7 +177,7 @@ export async function handlePandaDocDownloadWebhook(payload) {
         );
         console.log("[PANDADOC] Transfer result:", transfer);
         await setCSCreatedTrue(dealId);
-        await moveDealToStage(dealId, process.env.PIPEDRIVE_SAVED_CS_STAGE_ID);
+        await moveDealToStage(dealId, process.env.CS_CREATED_STAGE_ID);
     } catch (error) {
         console.error(
             "Error in handling PandaDoc download webhook:",
