@@ -2,8 +2,7 @@ import { getCustomFieldValue, getOptionLabel } from "./utils.js";
 
 import {
     PIPEDRIVE_FIELDS,
-    TO_DOWNLOAD_STATUS,
-    TO_DOWNLOAD_FIELD,
+    CS_CREATED_STAGE_ID,
     ALLOWED_FERIAS,
     FERIA_FIELD,
     ROOM_MAPPING,
@@ -11,12 +10,16 @@ import {
 } from "./static.js";
 
 import { downloadPandaDocPdf } from "../panda-doc/utils.js";
-import { uploadPdfToGoogleDrive } from "../googleDrive/utils.js";
+import {
+    uploadPdfToGoogleDrive,
+    findGoogleDriveFolder,
+} from "../googleDrive/utils.js";
 
 export const validateWebhookPayload = async (meta, data, previous) => {
     if (meta?.action !== "change") {
         return false;
     }
+
     const dealId = data?.id ?? meta?.entity_id;
 
     if (!dealId) {
@@ -24,58 +27,59 @@ export const validateWebhookPayload = async (meta, data, previous) => {
         return false;
     }
 
-    // Validate download status
-    const fieldDownloadKey = PIPEDRIVE_FIELDS[TO_DOWNLOAD_FIELD];
+    // Validate stage configuration
+    if (!Number.isInteger(CS_CREATED_STAGE_ID) || CS_CREATED_STAGE_ID <= 0) {
+        throw new Error("Invalid CS_CREATED_STAGE_ID");
+    }
 
-    if (!fieldDownloadKey) {
-        console.log("[PANDADOC] Field key missing");
+    // Validate current stage
+    const currentStageId = data?.stage_id;
+
+    if (Number(currentStageId) !== CS_CREATED_STAGE_ID) {
+        console.log("[PANDADOC] Deal is not in CS Created");
         return false;
     }
 
-    const fieldDownloadOptionId =
-        data.custom_fields?.[PIPEDRIVE_FIELDS[TO_DOWNLOAD_FIELD]].id;
-    console.log(fieldDownloadOptionId);
-    const status = await getOptionLabel(
-        fieldDownloadKey,
-        fieldDownloadOptionId
-    );
+    // Check that the stage was actually changed
+    const previousStageId = previous?.stage_id;
 
-    if (!status || status !== TO_DOWNLOAD_STATUS) {
-        console.log("[PANDADOC] Field value not correct");
+    if (previousStageId == null) {
+        console.log("[PANDADOC] Stage was not changed");
         return false;
     }
 
-    // Check that the download field was changed
-    const previousValue =
-        previous.custom_fields?.[PIPEDRIVE_FIELDS[TO_DOWNLOAD_FIELD]].id ||
-        null;
-
-    if (previousValue === undefined) {
-        console.log("[PANDADOC] Download field was not changed");
-        return true;
-    }
-
-    const previousStatus = await getOptionLabel(
-        fieldDownloadKey,
-        previousValue
-    );
-
-    if (previousStatus === TO_DOWNLOAD_STATUS) {
-        console.log("[PANDADOC] Download already requested");
+    if (Number(previousStageId) === CS_CREATED_STAGE_ID) {
+        console.log("[PANDADOC] Deal already in CS Created");
         return false;
     }
-    //Validate feria
 
+    // Validate feria
     const feriaFieldKey = PIPEDRIVE_FIELDS[FERIA_FIELD];
-    const feriaOptionId = data.custom_fields?.[feriaFieldKey].id;
+
+    if (!feriaFieldKey) {
+        console.log("[PANDADOC] Feria field key missing");
+        return false;
+    }
+
+    const feriaOptionId = data?.custom_fields?.[feriaFieldKey]?.id;
+
+    if (feriaOptionId == null) {
+        console.log("[PANDADOC] Feria option missing");
+        return false;
+    }
+
     const feria = await getOptionLabel(feriaFieldKey, feriaOptionId);
 
     if (!feria || !ALLOWED_FERIAS.has(feria)) {
-        console.log("[PANDADOC] Feria not allowed");
+        console.log("[PANDADOC] Feria not allowed:", feria);
         return false;
     }
 
-    return true;
+    console.log(
+        `[PANDADOC] Deal ${dealId} moved to CS Created. Feria: ${feria}`
+    );
+
+    return feria;
 };
 
 export const setDocumentDownloadStatus = async (dealId, statusOptionId) => {
@@ -307,17 +311,47 @@ const request = async (path) => {
     return result;
 };
 
-export const transferPandaDocDocuments = async (documents, folderId) => {
+const FERIA_FOLDERS = {
+    ICE: "ICE / IGBA 27",
+    IGBA: "ICE / IGBA 27",
+    ISE: "ISE 27",
+    MWC: "MWC 27",
+    "4YFN": "4YFN 27",
+};
+
+export const transferPandaDocDocuments = async (documents, folderId, feria) => {
     if (!Array.isArray(documents) || !documents.length) {
         throw new Error("No PandaDoc documents to transfer");
     }
+    console.log(`[PANDADOC] feria: ${feria} documents`);
+
+    if (!feria) {
+        throw new Error("Missing feria");
+    }
+
+    const folderName = FERIA_FOLDERS[feria];
+
+    if (!folderName) {
+        throw new Error(`Unsupported feria: ${feria}`);
+    }
+
+    // Find target folder inside Para visar 2027
+    const targetFolderId = await findGoogleDriveFolder(folderId, folderName);
+
+    console.log(`[GOOGLE DRIVE] Feria: ${feria}, Folder: ${folderName}`);
 
     const uploadedFiles = [];
     const errors = [];
 
     for (const document of documents) {
         try {
+            console.log(`[PANDADOC] Document: ${document.id}`);
             console.log(`[PANDADOC] Processing: ${document.name}`);
+            console.log(document);
+
+            if (!document.id) {
+                throw new Error("Missing document ID");
+            }
 
             const pdfBuffer = await downloadPandaDocPdf(
                 document.id,
@@ -326,13 +360,12 @@ export const transferPandaDocDocuments = async (documents, folderId) => {
 
             const documentName =
                 document.name?.replace(/\.pdf$/i, "") || "undefined";
-
             const fileName = `${documentName}.pdf`;
 
             const file = await uploadPdfToGoogleDrive(
                 pdfBuffer,
                 fileName,
-                folderId
+                targetFolderId
             );
 
             uploadedFiles.push({
@@ -340,6 +373,8 @@ export const transferPandaDocDocuments = async (documents, folderId) => {
                 fileId: file.id,
                 name: file.name,
                 url: file.webViewLink,
+                feria,
+                folder: folderName,
             });
         } catch (error) {
             console.error(`[PANDADOC] Failed: ${document.name}`, error);
@@ -354,7 +389,42 @@ export const transferPandaDocDocuments = async (documents, folderId) => {
 
     return {
         success: errors.length === 0,
+        feria,
+        folder: folderName,
         uploadedFiles,
         errors,
     };
+};
+
+export const moveDealToStage = async (dealId, stageId) => {
+    if (!dealId || !stageId) {
+        throw new Error("Missing dealId or stageId");
+    }
+
+    const apiBaseUrl = (
+        process.env.PIPEDRIVE_API_BASE_URL || "https://api.pipedrive.com/v1"
+    ).replace(/\/$/, "");
+
+    const response = await fetch(`${apiBaseUrl}/deals/${dealId}`, {
+        method: "PUT",
+        headers: {
+            "Content-Type": "application/json",
+            "x-api-token": process.env.PIPEDRIVE_API_TOKEN,
+        },
+        body: JSON.stringify({
+            stage_id: Number(stageId),
+        }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || result.success === false) {
+        throw new Error(
+            `Failed to move deal ${dealId}: ${JSON.stringify(result)}`
+        );
+    }
+
+    console.log(`[PIPEDRIVE] Deal ${dealId} moved to stage ${stageId}`);
+
+    return result.data;
 };

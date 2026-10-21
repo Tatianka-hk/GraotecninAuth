@@ -95,10 +95,28 @@ export const getDealDocumentsInPandaDoc = async (dealId) => {
         `[PANDADOC] Found ${documents.length} documents for deal ${dealId}`
     );
 
-    return documents.map((doc) => ({
-        id: doc.id,
-        status: doc.status,
-        date_created: doc.date_created,
-        template_id: doc.template_id,
-    }));
+    // Get document details to retrieve the name
+    const documentsWithNames = await Promise.all(
+        documents.map(async (doc) => {
+            const details = await pandaDocRequest(
+                `/documents/${encodeURIComponent(doc.id)}/details`
+            );
+
+            if (!details.name) {
+                throw new Error(`Document name missing: ${doc.id}`);
+            }
+
+            return {
+                id: doc.id,
+                name: details.name,
+                status: details.status ?? doc.status,
+                date_created: doc.date_created,
+                template_id: doc.template_id,
+            };
+        })
+    );
+
+    console.log(`[PANDADOC] Documents with names:`, documentsWithNames);
+
+    return documentsWithNames;
 };

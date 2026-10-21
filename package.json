@@ -14,7 +14,9 @@
         "dev": "node --watch --env-file=.env src/server.js",
         "start": "node src/server.js",
         "register:webhooks": "node --env-file=.env scripts/register-webhooks.js",
+        "register:google-drive": "node --env-file=.env scripts/google-drive-auth.js",
         "find:deal-fields": "node --env-file=.env scripts/find-deal-fields.js",
+        "find:pipedrive-stage": "node --env-file=.env scripts/get-pipedrive-stage.js",
         "test": "node --test"
     },
     "dependencies": {

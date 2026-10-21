@@ -12,14 +12,10 @@ import { sheetTypes } from "../google-sheets/static.js";
 import {
     validateWebhookPayload,
     setDocumentDownloadStatus,
-    getDealFileNamesInPipedrive,
     transferPandaDocDocuments,
+    moveDealToStage,
 } from "./download-file-utils.js";
-import { DOCUMENT_DOWNLOAD_STATUSES } from "./static.js";
-import {
-    searchInPandaDocDocuments,
-    getDealDocumentsInPandaDoc,
-} from "../panda-doc/utils.js";
+import { getDealDocumentsInPandaDoc } from "../panda-doc/utils.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -151,9 +147,11 @@ async function handleDealDeleted(meta, previous) {
 export async function handlePandaDocDownloadWebhook(payload) {
     const { meta, data, previous } = payload;
 
-    const isValidated = await validateWebhookPayload(meta, data, previous);
+    console.log(`[PANDADOC] #${data?.id} ${data?.title}`);
+    const feria = await validateWebhookPayload(meta, data, previous);
+    console.log("[PANDADOC] Feria:", feria);
 
-    if (!isValidated) {
+    if (!feria) {
         console.log("[PANDADOC] Invalid webhook payload");
         return;
     }
@@ -162,26 +160,7 @@ export async function handlePandaDocDownloadWebhook(payload) {
 
     console.log("[PANDADOC] Deal changed:", dealId);
 
-    await setDocumentDownloadStatus(
-        dealId,
-        DOCUMENT_DOWNLOAD_STATUSES.Pendiente
-    );
-    console.log(" STATUS UPDATED TO: Pendiente");
     try {
-        // const files = await getDealFileNamesInPipedrive(dealId, data);
-        // console.log(files);
-
-        // for (let file in files) {
-        //     const result = await searchInPandaDocDocuments(file);
-
-        //     console.log(`[PANDADOC] Deal ${dealId}:`, result.documents);
-        //     const transfer = await transferPandaDocDocuments(
-        //         result.documents,
-        //         process.env.GOOGLE_DRIVE_FOLDER_ID
-        //     );
-        //     console.log("[PANDADOC] Transfer result:", transfer);
-        // }
-
         const documents = await getDealDocumentsInPandaDoc(dealId);
 
         console.log(
@@ -193,23 +172,19 @@ export async function handlePandaDocDownloadWebhook(payload) {
 
         const transfer = await transferPandaDocDocuments(
             documents,
-            process.env.GOOGLE_DRIVE_FOLDER_ID
+            process.env.GOOGLE_DRIVE_FOLDER_ID,
+            feria
         );
         console.log("[PANDADOC] Transfer result:", transfer);
         await setCSCreatedTrue(dealId);
-        await setDocumentDownloadStatus(
-            dealId,
-            DOCUMENT_DOWNLOAD_STATUSES.Descargado
-        );
+        await moveDealToStage(dealId, process.env.PIPEDRIVE_SAVED_CS_STAGE_ID);
     } catch (error) {
         console.error(
             "Error in handling PandaDoc download webhook:",
             error.message
         );
-        await setDocumentDownloadStatus(
-            dealId,
-            DOCUMENT_DOWNLOAD_STATUSES.Error
-        );
+
+        // TODO: Send error to Slack
         throw error;
     }
 }
