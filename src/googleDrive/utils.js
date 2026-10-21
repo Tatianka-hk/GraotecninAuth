@@ -88,3 +88,53 @@ export const findGoogleDriveFolder = async (parentFolderId, folderName) => {
 
     return folder.id;
 };
+
+export const debugGoogleDrive = async (folderId) => {
+    console.log("[GOOGLE DRIVE] Checking folder:", folderId);
+
+    try {
+        // Check authenticated Google account
+        const about = await drive.about.get({
+            fields: "user(emailAddress,displayName)",
+        });
+
+        console.log("[GOOGLE DRIVE] Authenticated user:", {
+            email: about.data.user?.emailAddress,
+            name: about.data.user?.displayName,
+        });
+
+        // Check parent folder
+        const folder = await drive.files.get({
+            fileId: folderId,
+            fields: "id,name,mimeType,driveId,capabilities(canAddChildren)",
+            supportsAllDrives: true,
+        });
+
+        console.log("[GOOGLE DRIVE] Parent folder:", folder.data);
+
+        // List child folders
+        const result = await drive.files.list({
+            q: `'${folderId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+            fields: "nextPageToken,files(id,name)",
+            pageSize: 1000,
+            supportsAllDrives: true,
+            includeItemsFromAllDrives: true,
+        });
+
+        console.log("[GOOGLE DRIVE] Subfolders:", result.data.files);
+
+        return {
+            user: about.data.user,
+            folder: folder.data,
+            subfolders: result.data.files,
+        };
+    } catch (error) {
+        console.error("[GOOGLE DRIVE] DEBUG ERROR:", {
+            status: error.response?.status,
+            message: error.message,
+            details: error.response?.data,
+        });
+
+        throw error;
+    }
+};

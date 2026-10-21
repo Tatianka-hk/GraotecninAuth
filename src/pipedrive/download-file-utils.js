@@ -13,6 +13,7 @@ import { downloadPandaDocPdf } from "../panda-doc/utils.js";
 import {
     uploadPdfToGoogleDrive,
     findGoogleDriveFolder,
+    debugGoogleDrive,
 } from "../googleDrive/utils.js";
 
 export const validateWebhookPayload = async (meta, data, previous) => {
@@ -320,6 +321,7 @@ const FERIA_FOLDERS = {
 };
 
 export const transferPandaDocDocuments = async (documents, folderId, feria) => {
+    await debugGoogleDrive(folderId);
     if (!Array.isArray(documents) || !documents.length) {
         throw new Error("No PandaDoc documents to transfer");
     }
