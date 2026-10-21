@@ -2,7 +2,7 @@ export const SHEETS = {
     controlVisados: {
         spreadsheetId: process.env.CONTROL_VISADOS_SPREADSHEET_ID,
         sheetName: process.env.CONTROL_VISADOS_SHEET_NAME,
-        dealIdColumn: "AR",
+        dealIdColumn: "AX",
         statusColumn: "AS",
         startRow: 4,
     },
@@ -17,3 +17,4 @@ export const SHEETS = {
 };
 
 export const sheetTypes = ["controlVisados", "principalAdmin"];
+export const templateNameSheet = "Template";

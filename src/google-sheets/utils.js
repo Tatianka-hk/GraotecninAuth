@@ -1,5 +1,6 @@
 import { google } from "googleapis";
-import { SHEETS } from "./static.js";
+import { SHEETS, templateNameSheet } from "./static.js";
+import { ALLOWED_FERIAS } from "../pipedrive/static.js";
 
 const auth = new google.auth.GoogleAuth({
     keyFile: process.env.GOOGLE_SERVICE_ACCOUNT_FILE,
@@ -11,10 +12,10 @@ const sheets = google.sheets({
     auth,
 });
 
-export async function findRowByDealId(type, dealId) {
+export async function findRowByDealId(type, dealId, sheetName) {
     const config = SHEETS[type];
 
-    const { spreadsheetId, sheetName, dealIdColumn, startRow } = config;
+    const { spreadsheetId, dealIdColumn, startRow } = config;
 
     const response = await sheets.spreadsheets.values.get({
         spreadsheetId,
@@ -34,16 +35,13 @@ export async function findRowByDealId(type, dealId) {
     return index + startRow;
 }
 
-export async function appendDealRow(type, { dealId, ...dealData }) {
+export async function appendDealRow(type, sheetName, { dealId, ...dealData }) {
     try {
         const config = SHEETS[type];
-        console.log("config");
-        console.log(config);
 
-        const { spreadsheetId, sheetName, dealIdColumn } = config;
-        console.log(sheetName);
+        const { spreadsheetId, dealIdColumn } = config;
 
-        const rowNumber = await getFirstVisuallyEmptyRow(type);
+        const rowNumber = await getFirstVisuallyEmptyRow(type, sheetName);
 
         const data = buildRowData(type, {
             sheetName,
@@ -73,7 +71,7 @@ export async function appendDealRow(type, { dealId, ...dealData }) {
     }
 }
 
-async function getFirstVisuallyEmptyRow(type) {
+async function getFirstVisuallyEmptyRow(type, sheetName) {
     try {
         const config = SHEETS[type];
 
@@ -81,13 +79,7 @@ async function getFirstVisuallyEmptyRow(type) {
             throw new Error(`Unknown sheet type: ${type}`);
         }
 
-        const { spreadsheetId, sheetName, startRow, endColumn = "BD" } = config;
-
-        console.log("getFirstVisuallyEmptyRow");
-        console.log(spreadsheetId);
-        console.log(sheetName);
-        console.log(startRow);
-        console.log(endColumn);
+        const { spreadsheetId, startRow, endColumn = "BD" } = config;
 
         const response = await sheets.spreadsheets.values.get({
             spreadsheetId,
@@ -119,7 +111,11 @@ async function getFirstVisuallyEmptyRow(type) {
     }
 }
 
-export async function updateDealRow(type, { rowNumber, ...dealData }) {
+export async function updateDealRow(
+    type,
+    sheetName,
+    { rowNumber, ...dealData }
+) {
     try {
         const config = SHEETS[type];
 
@@ -127,7 +123,7 @@ export async function updateDealRow(type, { rowNumber, ...dealData }) {
             throw new Error(`Unknown sheet type: ${type}`);
         }
 
-        const { spreadsheetId, sheetName } = config;
+        const { spreadsheetId } = config;
 
         const data = buildRowData(type, {
             sheetName,
@@ -160,23 +156,25 @@ export async function updateDealRow(type, { rowNumber, ...dealData }) {
 function buildControlVisadosRowData({
     sheetName,
     rowNumber,
+    title,
     nombreStand,
     feria,
     hall,
     numStand,
-    title,
+
     ddCalculista,
     ddProfesion,
     ddSuperficie,
     cbe,
     icn,
     pem,
+    complexStructures,
 }) {
     return [
         {
             range: `'${sheetName}'!A${rowNumber}:D${rowNumber}`,
             values: [
-                [nombreStand ?? "", feria ?? "", hall ?? "", numStand ?? ""],
+                [title ?? "", feria ?? "", numStand ?? "", nombreStand ?? ""],
             ],
         },
 
@@ -194,6 +192,20 @@ function buildControlVisadosRowData({
             range: `'${sheetName}'!R${rowNumber}`,
             values: [[`=O${rowNumber}*641*224/1000`]],
         },
+        {
+            range: `'${sheetName}'!E${rowNumber}`,
+            values: [[complexStructures?.includes("Rigging") ? "R-CS" : ""]],
+        },
+        {
+            range: `'${sheetName}'!F${rowNumber}`,
+            values: [
+                [complexStructures?.includes("Double Deck") ? "D-CS" : ""],
+            ],
+        },
+        {
+            range: `'${sheetName}'!K${rowNumber}`,
+            values: [[complexStructures?.includes("Outdoor") ? "E-CS" : ""]],
+        },
     ];
 }
 function buildPrincipalAdministrationRowData({
@@ -204,6 +216,10 @@ function buildPrincipalAdministrationRowData({
     hall,
     numStand,
     title,
+    billingContact,
+    riggingPoints,
+    ddSuperficie,
+    outdoorSurface,
 }) {
     return [
         {
@@ -215,8 +231,21 @@ function buildPrincipalAdministrationRowData({
                     hall ?? "",
                     numStand ?? "",
                     title ?? "",
+                    billingContact ?? "",
                 ],
             ],
+        },
+        {
+            range: `'${sheetName}'!G${rowNumber}`,
+            values: [[riggingPoints ? riggingPoints : ""]],
+        },
+        {
+            range: `'${sheetName}'!H${rowNumber}`,
+            values: [[ddSuperficie ? ddSuperficie : ""]],
+        },
+        {
+            range: `'${sheetName}'!M${rowNumber}`,
+            values: [[outdoorSurface ? outdoorSurface : ""]],
         },
     ];
 }
@@ -233,39 +262,184 @@ function buildRowData(type, data) {
             throw new Error(`Unknown sheet type: ${type}`);
     }
 }
-
-export async function markDealDeleted(type, dealId) {
+export async function markDealDeleted(type, sheetName, dealId) {
     const config = SHEETS[type];
 
     if (!config) {
         throw new Error(`Unknown sheet type: ${type}`);
     }
 
-    const { spreadsheetId, sheetName, statusColumn } = config;
+    const { spreadsheetId } = config;
 
-    const rowNumber = await findRowByDealId(type, dealId);
+    const rowNumber = await findRowByDealId(type, dealId, sheetName);
 
     if (!rowNumber) {
         console.log(`Deal #${dealId}: row not found in ${type}`);
-
         return null;
     }
 
-    await sheets.spreadsheets.values.update({
+    const spreadsheet = await sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: "sheets.properties",
+    });
+
+    const sheet = spreadsheet.data.sheets.find(
+        (item) => item.properties.title === sheetName
+    );
+
+    if (!sheet) {
+        throw new Error(`Sheet "${sheetName}" not found`);
+    }
+
+    const sheetId = sheet.properties.sheetId;
+    const columnCount = sheet.properties.gridProperties.columnCount;
+
+    await sheets.spreadsheets.batchUpdate({
         spreadsheetId,
 
-        range: `'${sheetName}'!${statusColumn}${rowNumber}`,
+        requestBody: {
+            requests: [
+                {
+                    repeatCell: {
+                        range: {
+                            sheetId,
 
-        valueInputOption: "USER_ENTERED",
+                            startRowIndex: rowNumber - 1,
+                            endRowIndex: rowNumber,
+
+                            startColumnIndex: 0,
+                            endColumnIndex: columnCount,
+                        },
+
+                        cell: {
+                            userEnteredFormat: {
+                                backgroundColor: {
+                                    red: 1,
+                                    green: 0,
+                                    blue: 0,
+                                },
+
+                                textFormat: {
+                                    foregroundColor: {
+                                        red: 1,
+                                        green: 1,
+                                        blue: 1,
+                                    },
+                                },
+                            },
+                        },
+
+                        fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.foregroundColor",
+                    },
+                },
+            ],
+        },
+    });
+
+    console.log(`🗑️ Deal #${dealId} marked red in ${type}, row ${rowNumber}`);
+
+    return rowNumber;
+}
+
+export function getTargetSheetName(feria, year = new Date().getFullYear()) {
+    if (!feria) return null;
+
+    const feriaCode = String(feria)
+        .trim()
+        .toUpperCase()
+        .replace(/\s+\d{2,4}$/, "");
+    if (!ALLOWED_FERIAS.has(feriaCode) || Number(year) !== 2027) {
+        return null;
+    }
+
+    const shortYear = String(year).slice(-2);
+
+    return `${feriaCode} ${shortYear}`;
+}
+
+export async function ensureSheetExists(type, sheetName) {
+    const config = SHEETS[type];
+    if (!config) {
+        throw new Error(`Unknown sheet type: ${type}`);
+    }
+
+    if (type === "principalAdmin") {
+        console.log(`✅ Sheet "${sheetName}" in principalAdmin already exists`);
+        return config.sheetName;
+    }
+
+    const { spreadsheetId } = config;
+
+    const spreadsheet = await sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: "sheets.properties",
+    });
+
+    const existingSheet = spreadsheet.data.sheets?.find(
+        (sheet) => sheet.properties.title === sheetName
+    );
+
+    if (existingSheet) {
+        console.log(`✅ Sheet "${sheetName}" already exists`);
+        return sheetName;
+    }
+
+    const templateSheet = spreadsheet.data.sheets?.find(
+        (sheet) => sheet.properties.title === templateNameSheet
+    );
+    if (!templateSheet) {
+        throw new Error(`Template sheet "${templateNameSheet}" not found`);
+    }
+    await sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
 
         requestBody: {
-            values: [["DELETED"]],
+            requests: [
+                {
+                    duplicateSheet: {
+                        sourceSheetId: templateSheet.properties.sheetId,
+
+                        newSheetName: sheetName,
+                    },
+                },
+            ],
+        },
+    });
+
+    console.log(`✅ Created new tab: ${sheetName}`);
+
+    return sheetName;
+}
+
+export async function setCSCreatedTrue(dealId) {
+    const type = "principalAdmin";
+    const config = SHEETS[type];
+    if (!config) {
+        throw new Error(`Unknown sheet type: ${type}`);
+    }
+
+    const { spreadsheetId, sheetName } = config;
+
+    const row = await findRowByDealId(type, dealId, sheetName);
+
+    if (!row) {
+        throw new Error(`Deal #${dealId} not found in ${sheetName}`);
+    }
+
+    const range = `'${sheetName.replace(/'/g, "''")}'!P${row}`;
+
+    await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range,
+        valueInputOption: "USER_ENTERED",
+        requestBody: {
+            values: [[true]],
         },
     });
 
     console.log(
-        `🗑️ Deal #${dealId} marked as DELETED in ${type}, row ${rowNumber}`
+        `[GOOGLE SHEETS] CS CREADO = TRUE, deal #${dealId}, row ${row}`
     );
 
-    return rowNumber;
+    return { dealId, row, column: "P", value: true };
 }

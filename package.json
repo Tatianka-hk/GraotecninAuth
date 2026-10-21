@@ -1,0 +1,28 @@
+{
+    "name": "pipedrive-deal-webhook-logger",
+    "version": "1.0.0",
+    "private": true,
+    "description": "Minimal Pipedrive Webhooks v2 receiver that logs deal create/change events.",
+    "license": "ISC",
+    "author": "",
+    "type": "module",
+    "main": "index.js",
+    "directories": {
+        "test": "test"
+    },
+    "scripts": {
+        "dev": "node --watch --env-file=.env src/server.js",
+        "start": "node src/server.js",
+        "register:webhooks": "node --env-file=.env scripts/register-webhooks.js",
+        "register:google-drive": "node --env-file=.env scripts/google-drive-auth.js",
+        "find:deal-fields": "node --env-file=.env scripts/find-deal-fields.js",
+        "find:pipedrive-stage": "node --env-file=.env scripts/get-pipedrive-stage.js",
+        "test": "node --test"
+    },
+    "dependencies": {
+        "googleapis": "^182.0.0"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}

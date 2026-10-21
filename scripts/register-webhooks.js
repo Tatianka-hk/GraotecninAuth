@@ -21,14 +21,35 @@ if (!publicBaseUrl || !publicBaseUrl.startsWith("https://")) {
 
 const subscriptionUrl = `${publicBaseUrl}/webhooks/pipedrive`;
 
-async function createWebhook(action) {
-    const url = new URL(`${apiBaseUrl}/webhooks`);
+const webhooks = [
+    // {
+    //     action: "create",
+    //     name: "Deal create logger",
+    //     path: "/webhooks/pipedrive",
+    // },
+    // {
+    //     action: "change",
+    //     name: "Deal change logger",
+    //     path: "/webhooks/pipedrive",
+    // },
+    // {
+    //     action: "delete",
+    //     name: "Deal delete logger",
+    //     path: "/webhooks/pipedrive",
+    // },
+    {
+        action: "change",
+        name: "Deal descargar PandaDoc",
+        path: "/webhooks/pipedrive/descargar",
+    },
+];
 
+async function createWebhook(config) {
     const body = {
-        subscription_url: subscriptionUrl,
-        event_action: action,
+        subscription_url: `${publicBaseUrl}${config.path}`,
+        event_action: config.action,
         event_object: "deal",
-        name: `Deal ${action} logger`,
+        name: config.name,
         version: "2.0",
     };
 
@@ -37,51 +58,33 @@ async function createWebhook(action) {
         body.http_auth_password = webhookPassword;
     }
 
-    const response = await fetch(url, {
+    const response = await fetch(`${apiBaseUrl}/webhooks`, {
         method: "POST",
-
         headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
             "x-api-token": apiToken,
         },
-
         body: JSON.stringify(body),
     });
 
-    const text = await response.text();
+    const data = await response.json();
 
-    let data;
-
-    try {
-        data = JSON.parse(text);
-    } catch {
-        data = text;
-    }
-
-    if (!response.ok) {
-        throw new Error(
-            `Failed to create ${action}.deal webhook (${
-                response.status
-            }): ${JSON.stringify(data)}`
-        );
+    if (!response.ok || data.success === false) {
+        throw new Error(JSON.stringify(data));
     }
 
     return data;
 }
 
-const actions = ["create", "change", "delete"];
-
-for (const action of actions) {
+// Register webhooks
+for (const config of webhooks) {
     try {
-        const result = await createWebhook(action);
+        const result = await createWebhook(config);
 
-        const id = result?.data?.id ?? "unknown";
-
-        console.log(`✅ Created ${action}.deal webhook, id=${id}`);
+        console.log(`✅ Created ${config.name}, id=${result?.data?.id}`);
     } catch (error) {
-        console.error(`❌ ${error.message}`);
-
+        console.error(`❌ ${config.name}: ${error.message}`);
         process.exitCode = 1;
     }
 }
