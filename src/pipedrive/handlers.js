@@ -223,11 +223,10 @@ export async function handlePandaDocDownloadWebhook(payload) {
             );
         }
 
-        // Update sheet only after successful transfer
-        await setCSCreatedTrue(dealId);
-
         // Move to final stage only after all operations succeed
         await moveDealToStage(dealId, process.env.PIPEDRIVE_CS_SAVED_STAGE_ID);
+        // Update sheet only after successful transfer
+        await setCSCreatedTrue(dealId);
 
         console.log(`[PANDADOC] Deal ${dealId} completed successfully`);
     } catch (error) {
