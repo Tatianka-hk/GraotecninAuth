@@ -144,55 +144,100 @@ async function handleDealDeleted(meta, previous) {
     }
 }
 
+const activePandaDocJobs = new Set();
+
 export async function handlePandaDocDownloadWebhook(payload) {
     const { meta, data, previous } = payload;
 
-    console.log(`[PANDADOC] #${data?.id} ${data?.title}`);
-    const feria = await validateWebhookPayload(meta, data, previous);
-    // console.log("[PANDADOC] Feria:", feria);
+    const dealId = data?.id ?? meta?.entity_id;
 
-    if (!feria) {
-        console.log("[PANDADOC] Invalid webhook payload");
+    if (!dealId) {
+        console.log("[PANDADOC] Missing deal ID");
         return;
     }
 
-    const dealId = data?.id ?? meta?.entity_id;
+    // Prevent simultaneous jobs for the same deal
+    const jobKey = String(dealId);
 
-    // console.log("[PANDADOC] Deal changed:", dealId);
+    if (activePandaDocJobs.has(jobKey)) {
+        console.log(
+            `[PANDADOC] Deal ${dealId} is already processing. Skipping.`
+        );
+        return;
+    }
+
+    // Acquire lock before any await
+    activePandaDocJobs.add(jobKey);
 
     try {
-        const tempates = await getRequiredPandaDocTemplates(data);
-        tempates.forEach((template) => console.log(template));
-        const documents = await Promise.all(
-            tempates.map((template) =>
-                createPandaDocDocumentFromTemplate(data, template)
-            )
-        );
+        console.log(`[PANDADOC] Processing deal #${dealId}`);
 
-        console.log("[PANDADOC] Created", documents.length, "documents");
-        console.log("[PANDADOC] Documents:", documents);
+        const feria = await validateWebhookPayload(meta, data, previous);
 
-        await moveDealToStage(
-            dealId,
-            process.env.PIPEDRIVE_CS_CREATED_STAGE_ID
-        );
+        if (!feria) {
+            console.log("[PANDADOC] Invalid webhook payload");
+            return;
+        }
 
+        const templates = await getRequiredPandaDocTemplates(data);
+
+        console.log(`[PANDADOC] ${templates.length} templates required`);
+
+        const documents = [];
+
+        // Sequential processing to reduce API pressure
+        for (const template of templates) {
+            console.log(`[PANDADOC] Creating ${template.name}`);
+
+            const document = await createPandaDocDocumentFromTemplate(
+                data,
+                template
+            );
+
+            if (!document?.id) {
+                throw new Error(`Document creation failed: ${template.name}`);
+            }
+
+            documents.push(document);
+        }
+
+        if (documents.length !== templates.length) {
+            throw new Error("Not all PandaDoc documents were created");
+        }
+
+        // Transfer only after all documents are created
         const transfer = await transferPandaDocDocuments(
             documents,
             process.env.GOOGLE_DRIVE_FOLDER_ID,
             feria
         );
-        console.log("[PANDADOC] Transfer result:", transfer);
+
+        if (
+            !transfer.success ||
+            transfer.uploadedFiles.length !== documents.length
+        ) {
+            throw new Error(
+                `[GOOGLE DRIVE] Transfer failed: ${JSON.stringify(
+                    transfer.errors
+                )}`
+            );
+        }
+
+        // Update sheet only after successful transfer
         await setCSCreatedTrue(dealId);
 
+        // Move to final stage only after all operations succeed
         await moveDealToStage(dealId, process.env.PIPEDRIVE_CS_SAVED_STAGE_ID);
-    } catch (error) {
-        console.error(
-            "Error in handling PandaDoc download webhook:",
-            error.message
-        );
 
-        // TODO: Send error to Slack
+        console.log(`[PANDADOC] Deal ${dealId} completed successfully`);
+    } catch (error) {
+        console.error(`[PANDADOC] Deal ${dealId} failed:`, error);
+
+        // Keep deal in Generate CS on failure
         throw error;
+    } finally {
+        activePandaDocJobs.delete(jobKey);
+
+        console.log(`[PANDADOC] Lock released for deal ${dealId}`);
     }
 }

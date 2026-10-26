@@ -219,9 +219,10 @@ export const transferPandaDocDocuments = async (documents, folderId, feria) => {
                 document.id,
                 document.status
             );
-
-            const documentName =
-                document.name?.replace(/\.pdf$/i, "") || "undefined";
+            const documentName = document.name
+                ?.replace(/^\s*(?:\[(?:DEV)\]|\{DEV\})\s*/i, "")
+                .replace(/\.pdf$/i, "")
+                .trim();
             const fileName = `${documentName}.pdf`;
 
             const file = await uploadPdfToGoogleDrive(

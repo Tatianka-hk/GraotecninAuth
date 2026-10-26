@@ -22,21 +22,21 @@ if (!publicBaseUrl || !publicBaseUrl.startsWith("https://")) {
 const subscriptionUrl = `${publicBaseUrl}/webhooks/pipedrive`;
 
 const webhooks = [
-    // {
-    //     action: "create",
-    //     name: "Deal create logger",
-    //     path: "/webhooks/pipedrive",
-    // },
-    // {
-    //     action: "change",
-    //     name: "Deal change logger",
-    //     path: "/webhooks/pipedrive",
-    // },
-    // {
-    //     action: "delete",
-    //     name: "Deal delete logger",
-    //     path: "/webhooks/pipedrive",
-    // },
+    {
+        action: "create",
+        name: "Deal create logger",
+        path: "/webhooks/pipedrive",
+    },
+    {
+        action: "change",
+        name: "Deal change logger",
+        path: "/webhooks/pipedrive",
+    },
+    {
+        action: "delete",
+        name: "Deal delete logger",
+        path: "/webhooks/pipedrive",
+    },
     {
         action: "change",
         name: "Deal descargar PandaDoc",
