@@ -11,11 +11,11 @@ import {
 import { sheetTypes } from "../google-sheets/static.js";
 import {
     validateWebhookPayload,
-    setDocumentDownloadStatus,
+    getRequiredPandaDocTemplates,
     transferPandaDocDocuments,
     moveDealToStage,
 } from "./download-file-utils.js";
-import { getDealDocumentsInPandaDoc } from "../panda-doc/utils.js";
+import { createPandaDocDocumentFromTemplate } from "./docs.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -149,7 +149,7 @@ export async function handlePandaDocDownloadWebhook(payload) {
 
     console.log(`[PANDADOC] #${data?.id} ${data?.title}`);
     const feria = await validateWebhookPayload(meta, data, previous);
-    console.log("[PANDADOC] Feria:", feria);
+    // console.log("[PANDADOC] Feria:", feria);
 
     if (!feria) {
         console.log("[PANDADOC] Invalid webhook payload");
@@ -158,16 +158,23 @@ export async function handlePandaDocDownloadWebhook(payload) {
 
     const dealId = data?.id ?? meta?.entity_id;
 
-    console.log("[PANDADOC] Deal changed:", dealId);
+    // console.log("[PANDADOC] Deal changed:", dealId);
 
     try {
-        const documents = await getDealDocumentsInPandaDoc(dealId);
+        const tempates = await getRequiredPandaDocTemplates(data);
+        tempates.forEach((template) => console.log(template));
+        const documents = await Promise.all(
+            tempates.map((template) =>
+                createPandaDocDocumentFromTemplate(data, template)
+            )
+        );
 
-        console.log(
-            "[PIPEDRIVE] Found",
-            documents.length,
-            "documents for deal",
-            dealId
+        console.log("[PANDADOC] Created", documents.length, "documents");
+        console.log("[PANDADOC] Documents:", documents);
+
+        await moveDealToStage(
+            dealId,
+            process.env.PIPEDRIVE_CS_CREATED_STAGE_ID
         );
 
         const transfer = await transferPandaDocDocuments(
@@ -177,11 +184,8 @@ export async function handlePandaDocDownloadWebhook(payload) {
         );
         console.log("[PANDADOC] Transfer result:", transfer);
         await setCSCreatedTrue(dealId);
-        console.log(dealId, process.env.PIPEDRIVE_CS_CREATED_STAGE_ID);
-        await moveDealToStage(
-            dealId,
-            process.env.PIPEDRIVE_CS_CREATED_STAGE_ID
-        );
+
+        await moveDealToStage(dealId, process.env.PIPEDRIVE_CS_SAVED_STAGE_ID);
     } catch (error) {
         console.error(
             "Error in handling PandaDoc download webhook:",

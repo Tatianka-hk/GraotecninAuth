@@ -1,33 +1,13 @@
 import { PIPEDRIVE_FIELDS } from "./static.js";
+import { request } from "./integration.js";
 
 let dealFieldsCache = null;
-
 async function getDealFields() {
     if (dealFieldsCache) {
         return dealFieldsCache;
     }
 
-    const apiToken = process.env.PIPEDRIVE_API_TOKEN;
-
-    const response = await fetch(
-        "https://api.pipedrive.com/api/v2/dealFields?limit=500",
-        {
-            headers: {
-                Accept: "application/json",
-                "x-api-token": apiToken,
-            },
-        }
-    );
-
-    if (!response.ok) {
-        throw new Error(
-            `Failed to get deal fields: ${
-                response.status
-            } ${await response.text()}`
-        );
-    }
-
-    const result = await response.json();
+    const result = await request("/dealFields?limit=500");
 
     dealFieldsCache = result.data ?? [];
 
@@ -90,183 +70,108 @@ export function getCustomFieldValue(deal, key) {
     return field;
 }
 
+export const getFieldLabels = async (fieldName, deal) => {
+    const fieldKey = PIPEDRIVE_FIELDS[fieldName];
+    if (!fieldKey) return [];
+
+    const fieldData = deal.custom_fields?.[fieldKey];
+    if (fieldData == null) return [];
+
+    // Визначаємо структуру даних залежно від типу поля в Pipedrive
+    let rawItems = [];
+
+    if (Array.isArray(fieldData)) {
+        rawItems = fieldData;
+    } else if (fieldData.values && Array.isArray(fieldData.values)) {
+        // Для множинних полів (тип "set")
+        rawItems = fieldData.values;
+    } else if (typeof fieldData === "object" && fieldData !== null) {
+        // Для одиночних полів (тип "enum" / об'єкт з id)
+        rawItems = [fieldData.id ?? fieldData.value ?? fieldData];
+    } else {
+        // Для простих рядків чи чисел
+        rawItems = String(fieldData).split(",");
+    }
+
+    // Збираємо та очищуємо всі ID
+    const ids = rawItems
+        .flatMap((item) => {
+            if (typeof item === "object" && item !== null) {
+                return String(item.id ?? item.value ?? "").trim();
+            }
+            return String(item).trim();
+        })
+        .filter(Boolean);
+
+    if (ids.length === 0) return [];
+
+    const labels = await Promise.all(
+        ids.map((id) => getOptionLabel(fieldKey, id))
+    );
+
+    return labels.filter(Boolean);
+};
+
 export async function parseDealData(deal) {
-    // ================= GENERAL INFORMATION =================
+    // Паралельно отримуємо всі мітки по полях за допомогою getFieldLabels
+    const [
+        feriaLabels,
+        hallLabels,
+        ddCalculistaLabels,
+        ddProfesionLabels,
+        enclosedRoomsTypeLabels,
+        yearLabels,
+        complexStructures,
+    ] = await Promise.all([
+        getFieldLabels("feria", deal),
+        getFieldLabels("hall", deal),
+        getFieldLabels("DD Calculista", deal),
+        getFieldLabels("DD Profesión", deal),
+        getFieldLabels("Tipo Sala Total", deal),
+        getFieldLabels("año", deal),
+        getFieldLabels("Complex Structures", deal),
+    ]);
 
-    const title = deal.title;
+    // Витягуємо одиночні значення (якщо мітка є — беремо першу, інакше пустий рядок)
+    const feria = feriaLabels[0] || "";
+    const hall = hallLabels.join(", ");
+    const ddCalculista = ddCalculistaLabels[0] || "";
+    const ddProfesion = ddProfesionLabels[0] || "";
+    const enclosedRoomsType = enclosedRoomsTypeLabels[0] || "";
+    const year = yearLabels[0] || "";
 
-    const nombreStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.nombreStand);
-
-    const numStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.numStand);
-
-    const feriaField = deal.custom_fields?.[PIPEDRIVE_FIELDS.feria];
-
-    let feria = "";
-
-    if (feriaField?.id) {
-        feria = await getOptionLabel(PIPEDRIVE_FIELDS.feria, feriaField.id);
-    }
-
-    const hallField = deal.custom_fields?.[PIPEDRIVE_FIELDS.hall];
-
-    let hall = "";
-
-    if (hallField?.values?.length) {
-        const hallLabels = await Promise.all(
-            hallField.values.map((option) =>
-                getOptionLabel(PIPEDRIVE_FIELDS.hall, option.id)
-            )
-        );
-
-        hall = hallLabels.filter(Boolean).join(", ");
-    }
-
-    const billingContact = getCustomFieldValue(
-        deal,
-        PIPEDRIVE_FIELDS["Billing Contact"]
-    );
-
-    // ================= DOUBLE DECK =================
-
-    let ddCalculista = "";
-    let ddCalculistaField =
-        deal.custom_fields?.[PIPEDRIVE_FIELDS["DD Calculista"]];
-    if (ddCalculistaField?.id) {
-        ddCalculista = await getOptionLabel(
-            PIPEDRIVE_FIELDS["DD Calculista"],
-            ddCalculistaField.id
-        );
-    }
-
-    const ddProfesionField =
-        deal.custom_fields?.[PIPEDRIVE_FIELDS["DD Profesión"]];
-
-    let ddProfesion = "";
-
-    if (ddProfesionField?.id) {
-        ddProfesion = await getOptionLabel(
-            PIPEDRIVE_FIELDS["DD Profesión"],
-            ddProfesionField.id
-        );
-    }
-
-    const ddSuperficie = getCustomFieldValue(
-        deal,
-        PIPEDRIVE_FIELDS["DD Superficie"]
-    );
-
-    // ================= ENCLOSED ROOMS / SALAS =================
-
-    const enclosedRoomsTypeField =
-        deal.custom_fields?.[PIPEDRIVE_FIELDS["Tipo Sala Total"]];
-
-    let enclosedRoomsType = "";
-
-    if (enclosedRoomsTypeField?.id) {
-        enclosedRoomsType = await getOptionLabel(
-            PIPEDRIVE_FIELDS["Tipo Sala Total"],
-            enclosedRoomsTypeField.id
-        );
-    }
-
+    // Логіка для enclosed rooms
     let cbe = false;
     let icn = false;
 
     if (enclosedRoomsType === "Tipo A" || enclosedRoomsType === "Tipo B") {
         cbe = true;
         icn = true;
-    }
-
-    if (enclosedRoomsType === "Tipo C") {
+    } else if (enclosedRoomsType === "Tipo C") {
         cbe = false;
         icn = true;
     }
 
-    const yearField = deal.custom_fields?.[PIPEDRIVE_FIELDS.año];
-
-    // ================= YEAR =================
-    let year = "";
-    if (yearField?.id) {
-        year = await getOptionLabel(PIPEDRIVE_FIELDS.año, yearField.id);
-    }
-
-    // ================= COMPLEX STRUCTURES =================
-
-    const complexStructuresField =
-        deal.custom_fields?.[PIPEDRIVE_FIELDS["Complex Structures"]];
-
-    let complexStructures = "";
-
-    if (complexStructuresField?.values?.length) {
-        complexStructures = await Promise.all(
-            complexStructuresField.values.map((option) =>
-                getOptionLabel(
-                    PIPEDRIVE_FIELDS["Complex Structures"],
-                    option.id
-                )
-            )
-        );
-    }
-
+    // Синхронні поля
+    const title = deal.title;
+    const nombreStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.nombreStand);
+    const numStand = getCustomFieldValue(deal, PIPEDRIVE_FIELDS.numStand);
+    const billingContact = getCustomFieldValue(
+        deal,
+        PIPEDRIVE_FIELDS["Billing Contact"]
+    );
+    const ddSuperficie = getCustomFieldValue(
+        deal,
+        PIPEDRIVE_FIELDS["DD Superficie"]
+    );
     const riggingPoints = getCustomFieldValue(
         deal,
         PIPEDRIVE_FIELDS["R Rigging Points"]
     );
-
     const outdoorSurface = getCustomFieldValue(
         deal,
         PIPEDRIVE_FIELDS["O Superfície"]
     );
-
-    // console.log(
-    //     "\n",
-    //     "title:",
-    //     title,
-    //     "\n",
-    //     "nombreStand: ",
-    //     nombreStand,
-    //     "\n",
-    //     "feria:",
-    //     feria,
-    //     "\n",
-    //     "hall:",
-    //     hall,
-    //     "\n",
-    //     "numStand:",
-    //     numStand,
-    //     "\n",
-    //     "ddCalculista:",
-    //     ddCalculista,
-    //     "\n",
-    //     "ddProfesion:",
-    //     ddProfesion,
-    //     "\n",
-    //     "ddSuperficie:",
-    //     ddSuperficie,
-    //     "\n",
-    //     "cbe:",
-    //     cbe,
-    //     "\n",
-    //     "icn:",
-    //     icn,
-    //     "\n",
-    //     "year:",
-    //     year,
-    //     "\n",
-
-    //     "complexStructures:",
-    //     complexStructures,
-    //     "\n",
-    //     "billingContact:",
-    //     billingContact,
-    //     "\n",
-
-    //     "riggingPoints:",
-    //     riggingPoints,
-    //     "\n",
-    //     "outdoorSurface:",
-    //     outdoorSurface
-    // );
 
     return {
         dealId: deal.id,
@@ -275,15 +180,11 @@ export async function parseDealData(deal) {
         feria,
         hall,
         numStand,
-        title: deal.title,
-
         ddCalculista,
         ddProfesion,
         ddSuperficie,
-
         cbe,
         icn,
-
         year,
         complexStructures,
         billingContact,

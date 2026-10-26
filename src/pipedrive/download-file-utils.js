@@ -1,20 +1,19 @@
-import { getCustomFieldValue, getOptionLabel } from "./utils.js";
-
 import {
-    PIPEDRIVE_FIELDS,
     CS_GENERATED_STAGE_ID,
     ALLOWED_FERIAS,
     FERIA_FIELD,
-    ROOM_MAPPING,
-    DOCUMENT_MAPPING,
+    STRUCTURE_TEMPLATE_MAPPING,
+    ROOM_TEMPLATE_MAPPING,
 } from "./static.js";
 
 import { downloadPandaDocPdf } from "../panda-doc/utils.js";
 import {
     uploadPdfToGoogleDrive,
     findGoogleDriveFolder,
-    debugGoogleDrive,
 } from "../googleDrive/utils.js";
+import { searchPandaDocTemplates } from "../panda-doc/utils.js";
+
+import { getFieldLabels } from "./utils.js";
 
 export const validateWebhookPayload = async (meta, data, previous) => {
     if (meta?.action !== "change") {
@@ -40,7 +39,7 @@ export const validateWebhookPayload = async (meta, data, previous) => {
     const currentStageId = data?.stage_id;
 
     if (Number(currentStageId) !== CS_GENERATED_STAGE_ID) {
-        console.log("[PANDADOC] Deal is not in CS Created");
+        console.log("[PANDADOC] Deal is not in CS Generated");
         return false;
     }
 
@@ -58,277 +57,135 @@ export const validateWebhookPayload = async (meta, data, previous) => {
     }
 
     // Validate feria
-    const feriaFieldKey = PIPEDRIVE_FIELDS[FERIA_FIELD];
-
-    if (!feriaFieldKey) {
-        console.log("[PANDADOC] Feria field key missing");
-        return false;
-    }
-
-    const feriaOptionId = data?.custom_fields?.[feriaFieldKey]?.id;
-
-    if (feriaOptionId == null) {
-        console.log("[PANDADOC] Feria option missing");
-        return false;
-    }
-
-    const feria = await getOptionLabel(feriaFieldKey, feriaOptionId);
+    const feriaLabels = await getFieldLabels(FERIA_FIELD, data);
+    const feria = feriaLabels[0];
 
     if (!feria || !ALLOWED_FERIAS.has(feria)) {
         console.log("[PANDADOC] Feria not allowed:", feria);
         return false;
     }
 
-    console.log(
-        `[PANDADOC] Deal ${dealId} moved to CS Created. Feria: ${feria}`
-    );
-
     return feria;
 };
 
-export const setDocumentDownloadStatus = async (dealId, statusOptionId) => {
-    const fieldKey = PIPEDRIVE_FIELDS[TO_DOWNLOAD_FIELD];
-
-    if (!dealId || !fieldKey) {
-        throw new Error("Missing dealId or fieldKey");
+export const getRequiredPandaDocTemplates = async (deal) => {
+    if (!deal?.id) {
+        throw new Error("Missing Pipedrive deal");
     }
 
-    const response = await fetch(
-        `https://api.pipedrive.com/v1/deals/${dealId}`,
-        {
-            method: "PUT",
-            headers: {
-                "Content-Type": "application/json",
-                "x-api-token": process.env.PIPEDRIVE_API_TOKEN,
-            },
-            body: JSON.stringify({
-                [fieldKey]: statusOptionId,
-            }),
-        }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || result.success === false) {
-        throw new Error(
-            `Failed to update download status: ${JSON.stringify(result)}`
-        );
-    }
-
-    console.log(`[PANDADOC] Deal ${dealId}: ${statusOptionId}`);
-
-    return result.data;
-};
-
-// export const getDealFileNamesInPipedrive = async (dealId) => {
-//     if (!dealId) {
-//         throw new Error("Missing dealId");
-//     }
-
-//     const apiBaseUrl = (
-//         process.env.PIPEDRIVE_API_BASE_URL || "https://api.pipedrive.com/v1"
-//     ).replace(/\/$/, "");
-
-//     const files = [];
-//     const limit = 100;
-//     let start = 0;
-//     let hasMore = true;
-
-//     while (hasMore) {
-//         const response = await fetch(
-//             `${apiBaseUrl}/deals/${dealId}/files?start=${start}&limit=${limit}`,
-//             {
-//                 headers: {
-//                     "x-api-token": process.env.PIPEDRIVE_API_TOKEN,
-//                     Accept: "application/json",
-//                 },
-//             }
-//         );
-
-//         const result = await response.json();
-
-//         if (!response.ok || result.success === false) {
-//             throw new Error(
-//                 `Failed to get deal files: ${JSON.stringify(result)}`
-//             );
-//         }
-
-//         files.push(
-//             ...(result.data || []).map((file) => ({
-//                 id: file.id,
-//                 name: file.name,
-//             }))
-//         );
-
-//         hasMore =
-//             result.additional_data?.pagination?.more_items_in_collection ===
-//             true;
-//         start = result.additional_data?.pagination?.next_start ?? start + limit;
-//     }
-
-//     console.log(`[PIPEDRIVE] Found ${files.length} files for deal ${dealId}`);
-
-//     return files;
-// };
-
-export const getDealFileNamesInPipedrive = async (dealId, deal) => {
-    if (!dealId) {
-        throw new Error("Missing dealId");
-    }
-
-    // 2. Resolve Pipedrive option labels
-
+    // 1. Get selected options
     const structures = await getFieldLabels("Complex Structures", deal);
-    const roomTypes = await getFieldLabels("Tipo Sala Total", deal);
 
-    // 3. Determine required documents
-    const requiredDocuments = new Set();
+    const roomTypes = await getFieldLabels("Tipo Salas", deal);
+
+    console.log("[PIPEDRIVE] Structures:", structures);
+    console.log("[PIPEDRIVE] Room types:", roomTypes);
+
+    // 2. Resolve required suffixes
+    const requiredSuffixes = new Set();
+
+    const ignoredStructures = new Set(["None"]);
 
     for (const structure of structures) {
-        for (const suffix of DOCUMENT_MAPPING[structure] || []) {
-            requiredDocuments.add(suffix);
+        if (ignoredStructures.has(structure)) {
+            continue;
         }
+
+        const suffixes = STRUCTURE_TEMPLATE_MAPPING[structure];
+
+        if (!suffixes) {
+            throw new Error(`No template mapping for structure: ${structure}`);
+        }
+
+        suffixes.forEach((suffix) => requiredSuffixes.add(suffix));
     }
 
     for (const roomType of roomTypes) {
-        for (const suffix of ROOM_MAPPING[roomType] || []) {
-            requiredDocuments.add(suffix);
-        }
-    }
+        const suffixes = ROOM_TEMPLATE_MAPPING[roomType];
 
-    // 4. Calculate PEM for Double Deck
-    let pem = null;
-
-    if (structures.includes("Double Deck")) {
-        const superficieValue = getCustomFieldValue(
-            deal,
-            PIPEDRIVE_FIELDS["DD Superficie"]
-        );
-
-        const superficie = Number(
-            String(superficieValue ?? "")
-                .replace(/\s/g, "")
-                .replace(",", ".")
-        );
-
-        if (!superficieValue || !Number.isFinite(superficie)) {
-            throw new Error("Invalid DD Superficie for PEM calculation");
+        if (!suffixes) {
+            throw new Error(`No template mapping for room type: ${roomType}`);
         }
 
-        pem = superficie * 641 * 0.224;
+        suffixes.forEach((suffix) => requiredSuffixes.add(suffix));
     }
 
-    // 5. Get all files attached to the deal
-    const files = [];
-    const limit = 100;
-    let start = 0;
-    let hasMore = true;
-
-    while (hasMore) {
-        const result = await request(
-            `/deals/${dealId}/files?start=${start}&limit=${limit}`
-        );
-
-        files.push(...(result.data || []));
-
-        const pagination = result.additional_data?.pagination;
-
-        hasMore = pagination?.more_items_in_collection === true;
-        start = pagination?.next_start ?? start + limit;
+    if (requiredSuffixes.size === 0) {
+        throw new Error(`No required PandaDoc templates for deal ${deal.id}`);
     }
 
-    console.log(`[PIPEDRIVE] Found ${files.length} files for deal ${dealId}`);
+    // 3. Find templates in PandaDoc
+    const templates = [];
 
-    // 6. Match file names against required suffixes
-    const matchedFiles = [];
-    const missingDocuments = [];
+    for (const suffix of requiredSuffixes) {
+        const found = await searchPandaDocTemplates(suffix);
 
-    for (const suffix of requiredDocuments) {
-        const matches = files.filter((file) =>
-            file.name?.toUpperCase().includes(suffix.toUpperCase())
+        const matches = found.filter(
+            (template) =>
+                typeof template.name === "string" &&
+                template.name.toUpperCase().includes(suffix.toUpperCase())
         );
 
-        if (matches.length > 0) {
-            for (const file of matches) {
-                matchedFiles.push({
-                    id: file.id,
-                    name: file.name,
-                    documentType: suffix,
-                });
-            }
+        if (matches.length === 0) {
+            throw new Error(`[PANDADOC] Template not found: ${suffix}`);
+        }
+
+        // Prefer dynamic templates using Deal.Feria
+        // instead of old templates tied to MWC 2026.
+        const dynamicMatches = matches.filter(
+            (template) =>
+                template.name.includes("[Deal.Feria]") &&
+                template.name.includes("[Deal.A_o]")
+        );
+
+        const candidates = dynamicMatches.length ? dynamicMatches : matches;
+
+        const isCopy = (template) => /\bcopy\b/i.test(template.name);
+
+        let filtered;
+
+        if (suffix === "_DD_PEM") {
+            // TEMPORARY: use copy for DD_PEM
+            filtered = candidates.filter(isCopy);
         } else {
-            missingDocuments.push(suffix);
+            // For all other templates, exclude copies
+            filtered = candidates.filter((template) => !isCopy(template));
         }
+
+        if (filtered.length !== 1) {
+            throw new Error(
+                `[PANDADOC] Ambiguous template ${suffix}: ` +
+                    candidates.map((t) => t.name).join(", ")
+            );
+        }
+
+        const template = filtered[0];
+
+        templates.push({
+            id: template.id,
+            name: template.name,
+            type: suffix,
+        });
     }
 
-    console.log(`[PIPEDRIVE] Deal ${dealId}`, {
-        structures,
-        roomTypes,
-        requiredDocuments: [...requiredDocuments],
+    console.log("[PANDADOC] Required templates:", templates);
 
-        found: matchedFiles.length,
-        // missing: missingDocuments,
-        pem,
-    });
-
-    return matchedFiles;
-};
-
-const getFieldLabels = async (fieldName, deal) => {
-    const fieldKey = PIPEDRIVE_FIELDS[fieldName];
-    if (!fieldKey) return [];
-
-    const value = getCustomFieldValue(deal, fieldKey);
-    if (value == null || value === "") return [];
-
-    const ids = (Array.isArray(value) ? value : String(value).split(","))
-        .map((id) => String(id).trim())
-        .filter(Boolean);
-
-    const labels = await Promise.all(
-        ids.map((id) => getOptionLabel(fieldKey, id))
-    );
-
-    return labels.filter(Boolean);
-};
-
-const apiBaseUrl = (
-    process.env.PIPEDRIVE_API_BASE_URL || "https://api.pipedrive.com/v1"
-).replace(/\/$/, "");
-
-const apiToken = process.env.PIPEDRIVE_API_TOKEN;
-
-const request = async (path) => {
-    const response = await fetch(`${apiBaseUrl}${path}`, {
-        headers: {
-            "x-api-token": apiToken,
-            Accept: "application/json",
-        },
-    });
-
-    const result = await response.json();
-
-    if (!response.ok || result.success === false) {
-        throw new Error(`Pipedrive API error: ${JSON.stringify(result)}`);
-    }
-
-    return result;
+    return templates;
 };
 
 const FERIA_FOLDERS = {
     ICE: "ICE / IGBA 27",
-    IGBA: "ICE / IGBA 27",
+    iGBA: "ICE / IGBA 27",
     ISE: "ISE 27",
     MWC: "MWC 27",
     "4YFN": "4YFN 27",
 };
 
 export const transferPandaDocDocuments = async (documents, folderId, feria) => {
-    await debugGoogleDrive(folderId);
+    // await debugGoogleDrive(folderId);
     if (!Array.isArray(documents) || !documents.length) {
         throw new Error("No PandaDoc documents to transfer");
     }
-    console.log(`[PANDADOC] feria: ${feria} documents`);
 
     if (!feria) {
         throw new Error("Missing feria");
@@ -343,16 +200,16 @@ export const transferPandaDocDocuments = async (documents, folderId, feria) => {
     // Find target folder inside Para visar 2027
     const targetFolderId = await findGoogleDriveFolder(folderId, folderName);
 
-    console.log(`[GOOGLE DRIVE] Feria: ${feria}, Folder: ${folderName}`);
+    // console.log(`[GOOGLE DRIVE] Feria: ${feria}, Folder: ${folderName}`);
 
     const uploadedFiles = [];
     const errors = [];
 
     for (const document of documents) {
         try {
-            console.log(`[PANDADOC] Document: ${document.id}`);
-            console.log(`[PANDADOC] Processing: ${document.name}`);
-            console.log(document);
+            // console.log(`[PANDADOC] Document: ${document.id}`);
+            // console.log(`[PANDADOC] Processing: ${document.name}`);
+            // console.log(document);
 
             if (!document.id) {
                 throw new Error("Missing document ID");
