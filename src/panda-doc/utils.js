@@ -1,30 +1,5 @@
 import { pandaDocRequest } from "./integrations.js";
 
-export const searchInPandaDocDocuments = async (query) => {
-    if (!query?.trim()) {
-        throw new Error("Missing document search query");
-    }
-
-    const params = new URLSearchParams({
-        q: query.trim(),
-        count: "100",
-        page: "1",
-    });
-
-    const result = await pandaDocRequest(`/documents?${params.toString()}`);
-
-    return {
-        documents: (result.results || []).map((doc) => ({
-            id: doc.id,
-            name: doc.name,
-            status: doc.status,
-            date_created: doc.date_created,
-        })),
-        total: result.count ?? 0,
-        next: result.next ?? null,
-    };
-};
-
 export const downloadPandaDocPdf = async (documentId, status) => {
     if (!documentId) {
         throw new Error("Missing PandaDoc document ID");
@@ -74,49 +49,49 @@ export const downloadPandaDocPdf = async (documentId, status) => {
     return buffer;
 };
 
-export const getDealDocumentsInPandaDoc = async (dealId) => {
-    if (!dealId) {
-        throw new Error("Missing dealId");
+export const searchPandaDocTemplates = async (query) => {
+    if (typeof query !== "string" || !query.trim()) {
+        throw new Error("Missing template search query");
     }
 
-    const params = new URLSearchParams({
-        entity_id: String(dealId),
-        entity_type: "deal",
-        provider: "pipedrive",
-    });
+    const templates = [];
+    const count = 100;
+    let page = 1;
 
-    const result = await pandaDocRequest(
-        `/documents/linked-objects?${params.toString()}`
-    );
+    while (true) {
+        const params = new URLSearchParams({
+            q: query.trim(),
+            count: String(count),
+            page: String(page),
+        });
 
-    const documents = Array.isArray(result) ? result : result.results ?? [];
+        const result = await pandaDocRequest(`/templates?${params.toString()}`);
+
+        const items = result.results ?? [];
+
+        if (!Array.isArray(items)) {
+            throw new Error("Invalid PandaDoc templates response");
+        }
+
+        templates.push(
+            ...items.map((template) => ({
+                id: template.id,
+                name: template.name,
+                date_created: template.date_created,
+                date_modified: template.date_modified,
+            }))
+        );
+
+        if (items.length < count) {
+            break;
+        }
+
+        page++;
+    }
 
     console.log(
-        `[PANDADOC] Found ${documents.length} documents for deal ${dealId}`
+        `[PANDADOC] Found ${templates.length} templates for "${query}"`
     );
 
-    // Get document details to retrieve the name
-    const documentsWithNames = await Promise.all(
-        documents.map(async (doc) => {
-            const details = await pandaDocRequest(
-                `/documents/${encodeURIComponent(doc.id)}/details`
-            );
-
-            if (!details.name) {
-                throw new Error(`Document name missing: ${doc.id}`);
-            }
-
-            return {
-                id: doc.id,
-                name: details.name,
-                status: details.status ?? doc.status,
-                date_created: doc.date_created,
-                template_id: doc.template_id,
-            };
-        })
-    );
-
-    console.log(`[PANDADOC] Documents with names:`, documentsWithNames);
-
-    return documentsWithNames;
+    return templates;
 };

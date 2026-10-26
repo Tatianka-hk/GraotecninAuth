@@ -90,10 +90,13 @@ const server = http.createServer(async (req, res) => {
             });
         } catch (error) {
             console.error("[WEBHOOK ERROR]", error);
-            return sendJson(res, error.statusCode || 500, {
-                ok: false,
-                error: error.message || "Internal Server Error",
+            return sendJson(res, 200, {
+                ok: true,
             });
+            // return sendJson(res, error.statusCode || 500, {
+            //     ok: false,
+            //     error: error.message || "Internal Server Error",
+            // });
         }
     }
 
