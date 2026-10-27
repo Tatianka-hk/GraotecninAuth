@@ -12,7 +12,12 @@ export const downloadPandaDocPdf = async (documentId, status) => {
 
     const isCompleted = status === "document.completed";
 
-    const endpoint = isCompleted ? "download-protected" : "download";
+    const endpoint = "download"; //isCompleted ? "download-protected" :
+
+    // const url = new URL(
+    //     `https://api.pandadoc.com/public/v1/documents/${documentId}/download`
+    //   );
+    // url.searchParams.set("watermark_opacity", "0");
 
     const response = await fetch(
         `${apiBaseUrl}/documents/${encodeURIComponent(documentId)}/${endpoint}`,
