@@ -10,24 +10,19 @@ export const downloadPandaDocPdf = async (documentId, status) => {
         "https://api.pandadoc.com/public/v1"
     ).replace(/\/$/, "");
 
-    const isCompleted = status === "document.completed";
+    // const isCompleted = status === "document.completed";
 
-    const endpoint = "download"; //isCompleted ? "download-protected" :
+    // const endpoint = "download"; //isCompleted ? "download-protected" :
 
-    // const url = new URL(
-    //     `https://api.pandadoc.com/public/v1/documents/${documentId}/download`
-    //   );
-    // url.searchParams.set("watermark_opacity", "0");
+    const url = new URL(`${apiBaseUrl}/documents/${documentId}/download`);
+    url.searchParams.set("watermark_opacity", "0");
 
-    const response = await fetch(
-        `${apiBaseUrl}/documents/${encodeURIComponent(documentId)}/${endpoint}`,
-        {
-            headers: {
-                Authorization: `API-Key ${process.env.PANDADOC_API_KEY}`,
-                Accept: "application/pdf",
-            },
-        }
-    );
+    const response = await fetch(url, {
+        headers: {
+            Authorization: `API-Key ${process.env.PANDADOC_API_KEY}`,
+            Accept: "application/pdf",
+        },
+    });
 
     if (response.status === 202) {
         throw new Error(`PandaDoc PDF not ready yet: ${documentId}`);
