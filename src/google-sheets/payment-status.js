@@ -1,4 +1,4 @@
-import { PIPEDRIVE_FIELDS } from "../panda-doc/static.js";
+import { PIPEDRIVE_FIELDS } from "../pipedrive/static.js";
 
 const PIPEDRIVE_BASE_URL = process.env.PIPEDRIVE_BASE_URL;
 const PIPEDRIVE_API_TOKEN = process.env.PIPEDRIVE_API_BASE_URL;
