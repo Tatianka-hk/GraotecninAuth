@@ -122,6 +122,7 @@ export async function parseDealData(deal) {
         enclosedRoomsTypeLabels,
         yearLabels,
         complexStructures,
+        paymentStatusLabels,
     ] = await Promise.all([
         getFieldLabels("feria", deal),
         getFieldLabels("hall", deal),
@@ -130,6 +131,7 @@ export async function parseDealData(deal) {
         getFieldLabels("Tipo Sala Total", deal),
         getFieldLabels("año", deal),
         getFieldLabels("Complex Structures", deal),
+        getFieldLabels("Payment Status", deal),
     ]);
 
     // Витягуємо одиночні значення (якщо мітка є — беремо першу, інакше пустий рядок)
@@ -139,6 +141,7 @@ export async function parseDealData(deal) {
     const ddProfesion = ddProfesionLabels[0] || "";
     const enclosedRoomsType = enclosedRoomsTypeLabels[0] || "";
     const year = yearLabels[0] || "";
+    const paymentStatus = paymentStatusLabels[0] || "";
 
     // Логіка для enclosed rooms
     let cbe = false;
@@ -190,6 +193,7 @@ export async function parseDealData(deal) {
         billingContact,
         riggingPoints,
         outdoorSurface,
+        paymentStatus,
     };
 }
 

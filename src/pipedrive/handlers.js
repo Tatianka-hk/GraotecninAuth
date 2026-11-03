@@ -24,6 +24,10 @@ export async function handlePipedriveWebhook(payload) {
 
         console.log(`[DEAL ${action}] #${data?.id} ${data?.title}`);
 
+        if (!/^(FPA|CAL|GEN)/i.test(data.title?.trim() || "")) {
+            throw new Error("Invalid deal title");
+        }
+
         if (action === "create") {
             await handleDealCreated(data);
         }
@@ -42,6 +46,7 @@ export async function handlePipedriveWebhook(payload) {
 async function handleDealCreated(deal) {
     try {
         console.log(`Creating Google Sheet row for Deal #${deal.id}`);
+
         const parsedDeal = await parseDealData(deal);
         const dynamicSheetName = getTargetSheetName(
             parsedDeal.feria,
@@ -80,6 +85,70 @@ async function handleDealCreated(deal) {
         console.error("Error handling deal create:", error.message);
     }
 }
+const STRUCTURE_COLUMNS = {
+    Rigging: "Z",
+    "Double Deck": "AA",
+    Over4: "AB",
+    Grada: "AC",
+    Tarima: "AD",
+    Carpa: "AE",
+    Exterior: "AF",
+    Special: "AG",
+    "CBE/ICN": "AH",
+};
+
+export function getPaymentStatusColumns(complexStructures = []) {
+    const structures = Array.isArray(complexStructures)
+        ? complexStructures
+        : [complexStructures];
+
+    return [
+        ...new Set(
+            structures
+                .map((structure) => STRUCTURE_COLUMNS[structure])
+                .filter(Boolean)
+        ),
+    ];
+}
+export async function updatePaymentStatusInSheet({
+    sheetName,
+    rowNumber,
+    complexStructures,
+    paymentStatus,
+}) {
+    if (!paymentStatus) {
+        console.log("Payment Status is empty. Skipping.");
+        return;
+    }
+
+    const columns = getPaymentStatusColumns(complexStructures);
+
+    if (!columns.length) {
+        console.log("No matching Complex Structures.");
+        return;
+    }
+
+    const { spreadsheetId } = SHEETS.principalAdmin;
+
+    const data = columns.map((column) => ({
+        range: `'${sheetName.replace(/'/g, "''")}'!${column}${rowNumber}`,
+        values: [[paymentStatus]],
+    }));
+
+    const response = await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+            valueInputOption: "RAW",
+            data,
+        },
+    });
+
+    console.log(
+        `✅ Payment Status updated in ${columns.join(", ")}${rowNumber}`
+    );
+
+    return response.data;
+}
 
 async function handleDealChanged(deal) {
     try {
@@ -107,6 +176,15 @@ async function handleDealChanged(deal) {
                 rowNumber,
                 ...parsedDeal,
             });
+
+            if (type === "principalAdmin") {
+                await updatePaymentStatusInSheet({
+                    sheetName,
+                    rowNumber,
+                    complexStructures: parsedDeal.complexStructures,
+                    paymentStatus: parsedDeal.paymentStatus,
+                });
+            }
 
             console.log(
                 `✅ Updated ${type}, row ${rowNumber}, Deal #${deal.id}`
