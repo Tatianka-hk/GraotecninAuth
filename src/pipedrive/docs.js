@@ -1,4 +1,3 @@
-import { pandaDocRequest } from "../panda-doc/integrations.js";
 import { PIPEDRIVE_FIELDS } from "../pipedrive/static.js";
 import { getCustomFieldValue, getFieldLabels } from "./utils.js";
 
@@ -75,7 +74,7 @@ const FIELD_MAPPING = {
     "Deal.S_Calculista_Correcto": "S Calculista Correcto",
     "Deal.S_Profesi_n": "S Profesión",
     "Deal.S_Descripci_n": "S Descripción",
-    "Deal.S_Superf_cie___m_2_": "S Superfície (m2)",
+    "Deal.S_Superf_cie__m2_": "S Superfície (m2)",
     "Deal.S_Altura__m_": "S Altura (m)",
 
     "Deal.Tipo_Sala_Total": "Tipo Salas",
@@ -281,6 +280,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const REQUIRED_TOKENS_BY_TEMPLATE = {
     _Outdoors_CS: [
+        "Deal.Title",
         "Deal.Nombre_Stand",
         "Deal.O_Calculista_Correcto",
         "Deal.O_Profesi_n",
@@ -326,7 +326,7 @@ const REQUIRED_TOKENS_BY_TEMPLATE = {
         "Deal.S_Calculista_Correcto",
         "Deal.S_Profesi_n",
         "Deal.S_Descripci_n",
-        "Deal.S_Superf_cie___m_2_",
+        "Deal.S_Superf_cie__m2_",
         "Deal.S_Altura__m_",
     ],
     _GrandStand_CS: [
@@ -385,6 +385,7 @@ const REQUIRED_TOKENS_BY_TEMPLATE = {
     ],
     _DD_PEM: [
         // General Information
+        "Deal.Title",
         "Deal.Nombre_Stand",
         "Deal.Hall",
         "Deal.N__Stand",
@@ -405,6 +406,7 @@ const REQUIRED_TOKENS_BY_TEMPLATE = {
     ],
     _DD_IT: [
         // General Information
+        "Deal.Title",
         "Deal.N__Stand",
         "Deal.Nombre_Stand",
         "Deal.Feria",
@@ -431,6 +433,7 @@ const REQUIRED_TOKENS_BY_TEMPLATE = {
     ],
     _DD_CS: [
         // General Information
+        "Deal.Title",
         "Deal.N__Stand",
         "Deal.Nombre_Stand",
         "Deal.Feria",
@@ -527,157 +530,61 @@ const REQUIRED_TOKENS_BY_TEMPLATE = {
     ],
 };
 
-export const createPandaDocDocumentFromTemplate = async (deal, template) => {
+export const buildTokenValues = async (deal, templateType) => {
     if (!deal?.id) {
         throw new Error("Missing Pipedrive deal");
     }
 
-    if (!template?.id) {
-        throw new Error("Missing PandaDoc template");
+    if (!templateType) {
+        throw new Error("Missing template type");
     }
 
-    try {
-        // 1. Get template details
-        const details = await pandaDocRequest(
-            `/templates/${encodeURIComponent(template.id)}/details`
+    // 1. Get required tokens for template
+    const requiredTokens = REQUIRED_TOKENS_BY_TEMPLATE[templateType];
+
+    if (!requiredTokens) {
+        throw new Error(
+            `Required tokens not configured for template: ${templateType}`
         );
-
-        const requiredTokens = REQUIRED_TOKENS_BY_TEMPLATE[template.type];
-
-        if (!requiredTokens) {
-            throw new Error(
-                `Required tokens not configured for ${template.type}`
-            );
-        }
-        const tokens = [];
-        const fields = {};
-        const missing = [];
-
-        // 2. Fill PandaDoc tokens
-        for (const token of requiredTokens) {
-            const sourceField = FIELD_MAPPING[token];
-
-            if (!sourceField) {
-                missing.push(`Unmapped token: ${token}`);
-                continue;
-            }
-
-            const value = await getDealValue(deal, sourceField);
-
-            if (isEmpty(value)) {
-                missing.push(`Empty token: ${token}`);
-                continue;
-            }
-
-            tokens.push({
-                name: token,
-                value: String(value),
-            });
-        }
-
-        console.log("[PANDADOC] Tokens:", tokens);
-        // 3. Fill PandaDoc merge fields
-        for (const field of details.fields ?? []) {
-            const mergeName = field.merge_field;
-
-            // Only fields configured for pre-filling
-            if (!mergeName) continue;
-
-            const sourceField = FIELD_MAPPING[mergeName];
-
-            if (!sourceField) {
-                missing.push(`Unmapped field: ${mergeName}`);
-                continue;
-            }
-
-            const value = await getDealValue(deal, sourceField);
-
-            if (isEmpty(value)) {
-                missing.push(`Empty field: ${mergeName}`);
-                continue;
-            }
-
-            fields[mergeName] = {
-                value,
-            };
-        }
-
-        // 4. Stop if data is missing
-        if (missing.length > 0) {
-            throw new Error(
-                `[PANDADOC] Template ${details.name}: ${missing.join(", ")}`
-            );
-        }
-
-        // 5. Generate document name
-        let documentName = details.name ?? template.name;
-
-        for (const token of tokens) {
-            documentName = documentName.replaceAll(
-                `[${token.name}]`,
-                token.value
-            );
-        }
-        documentName = documentName.replaceAll("[Deal.Title]", deal.title);
-
-        // 6. Create document from template
-        const created = await pandaDocRequest("/documents", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                name: documentName,
-                template_uuid: template.id,
-                recipients: [],
-                tokens,
-                fields,
-                metadata: {
-                    pipedrive_deal_id: String(deal.id),
-                    source_template_id: template.id,
-                },
-            }),
-        });
-
-        if (!created?.id) {
-            throw new Error("PandaDoc did not return document ID");
-        }
-
-        console.log(`[PANDADOC] Created: ${created.id}`);
-
-        // 7. Wait until draft
-        let document = null;
-
-        for (let attempt = 0; attempt < 30; attempt++) {
-            const status = await pandaDocRequest(
-                `/documents/${encodeURIComponent(created.id)}`
-            );
-
-            if (status.status === "document.draft") {
-                document = status;
-                break;
-            }
-
-            if (status.status === "document.error") {
-                throw new Error(`PandaDoc generation failed: ${created.id}`);
-            }
-
-            await sleep(2000);
-        }
-
-        if (!document) {
-            throw new Error(`Timeout waiting for document ${created.id}`);
-        }
-
-        // 8. Return document ready for download workflow
-        return {
-            id: created.id,
-            name: document.name ?? documentName,
-            status: document.status,
-            templateId: template.id,
-            type: template.type,
-        };
-    } catch (e) {
-        console.log(e);
     }
+
+    const tokenValues = {};
+    const missing = [];
+
+    // 2. Resolve each token
+    for (const token of requiredTokens) {
+        const sourceField = FIELD_MAPPING[token];
+
+        if (!sourceField) {
+            missing.push(`Unmapped token: ${token}`);
+            continue;
+        }
+
+        // Use existing Pipedrive field resolver
+        const value = await getDealValue(deal, sourceField);
+        console.log(`[PDF] Resolved value for ${sourceField}:`, value);
+
+        if (isEmpty(value)) {
+            missing.push(`Empty token: ${token}`);
+            continue;
+        }
+
+        // getFieldLabels() can return arrays
+        const normalizedValue = Array.isArray(value)
+            ? value.join(", ")
+            : String(value);
+
+        tokenValues[token] = normalizedValue;
+    }
+
+    // 3. Validate all required tokens
+    if (missing.length > 0) {
+        throw new Error(
+            `[PDF] Missing values for ${templateType}: ${missing.join(", ")}`
+        );
+    }
+
+    console.log(`[PDF] Tokens for ${templateType}:`, tokenValues);
+
+    return tokenValues;
 };

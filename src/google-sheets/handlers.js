@@ -1,12 +1,12 @@
-import { updateDealFacturacion } from "../pipedrive/utils.js";
+import { paymentStatusMap } from "./static.js";
 
-import { syncPaymentStatusToPipedrive } from "./payment-status.js";
+import { syncPaymentStatusToPipedrive } from "../pipedrive/payment-status.js";
 
 const PAYMENT_COLUMNS = {
     26: "Rigging",
     27: "Double Deck",
     28: "Over4",
-    29: "Grada",
+    29: "Grandstand",
     30: "Tarima",
     31: "Carpa",
     32: "Exterior",
@@ -45,7 +45,7 @@ export async function handlePaymentStatusWebhook(payload) {
 
     const result = await syncPaymentStatusToPipedrive({
         dealId: Number(dealId),
-        paymentStatus: paymentStatus.trim(),
+        paymentStatus: paymentStatusMap[paymentStatus],
         structure,
     });
 
@@ -57,37 +57,9 @@ export async function handlePaymentStatusWebhook(payload) {
 
 export async function handleGoogleSheetsWebhook(payload) {
     try {
-        const { event, dealId, pipedriveValue, eventType } = payload;
+        console.log("[GOOGLE SHEETS] Incoming Google Sheets edit:");
+        handlePaymentStatusWebhook(payload);
 
-        if (eventType === "payment_status_changed") {
-            return handlePaymentStatusWebhook(payload);
-        }
-
-        if (event !== "billing_status_changed") {
-            return {
-                ignored: true,
-            };
-        }
-
-        if (!dealId || !pipedriveValue) {
-            throw new Error("dealId or pipedriveValue missing");
-        }
-
-        const allowedStatuses = ["Carrito hecho", "Pagado"];
-
-        if (!allowedStatuses.includes(pipedriveValue)) {
-            return {
-                ignored: true,
-            };
-        }
-
-        console.log(
-            `Google Sheets → Pipedrive: Deal #${dealId}, Facturación = ${pipedriveValue}`
-        );
-
-        await updateDealFacturacion(dealId, pipedriveValue);
-
-        console.log(`Google Sheets → Pipedrive: Deal #${dealId} updated`);
         return {
             ignored: false,
         };

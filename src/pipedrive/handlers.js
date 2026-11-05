@@ -7,27 +7,34 @@ import {
     getTargetSheetName,
     ensureSheetExists,
     setCSCreatedTrue,
+    updatePaymentStatusInSheet,
 } from "../google-sheets/utils.js";
 import { sheetTypes } from "../google-sheets/static.js";
 import {
     validateWebhookPayload,
-    getRequiredPandaDocTemplates,
-    transferPandaDocDocuments,
     moveDealToStage,
+    getRequiredTemplateSuffixes,
 } from "./download-file-utils.js";
-import { createPandaDocDocumentFromTemplate } from "./docs.js";
+import {
+    findGoogleDriveFolder,
+    uploadPdfToGoogleDrive,
+} from "../googleDrive/utils.js";
+import { downloadGoogleDrivePdf } from "../googleDrive/download-template.js";
+import { buildTokenValues } from "./docs.js";
+import { createPdfFromTemplate } from "../pdf/create-document.js";
+import { getRequiredGoogleDriveTemplates } from "../googleDrive/templates.js";
+import { drive } from "../googleDrive/auth.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
         const { data, meta, previous } = payload;
         const action = meta?.action;
 
-        console.log(`[DEAL ${action}] #${data?.id} ${data?.title}`);
+        const title = data?.title ? String(data.title) : "";
 
-        if (!/^(FPA|CAL|GEN)/i.test(data.title?.trim() || "")) {
-            throw new Error("Invalid deal title");
+        if (!title.trim() || /^(FPA|CAL|GEN)/i.test(title.trim())) {
+            throw new Error(`Invalid deal title: "${title}"`);
         }
-
         if (action === "create") {
             await handleDealCreated(data);
         }
@@ -84,70 +91,6 @@ async function handleDealCreated(deal) {
     } catch (error) {
         console.error("Error handling deal create:", error.message);
     }
-}
-const STRUCTURE_COLUMNS = {
-    Rigging: "Z",
-    "Double Deck": "AA",
-    Over4: "AB",
-    Grada: "AC",
-    Tarima: "AD",
-    Carpa: "AE",
-    Exterior: "AF",
-    Special: "AG",
-    "CBE/ICN": "AH",
-};
-
-export function getPaymentStatusColumns(complexStructures = []) {
-    const structures = Array.isArray(complexStructures)
-        ? complexStructures
-        : [complexStructures];
-
-    return [
-        ...new Set(
-            structures
-                .map((structure) => STRUCTURE_COLUMNS[structure])
-                .filter(Boolean)
-        ),
-    ];
-}
-export async function updatePaymentStatusInSheet({
-    sheetName,
-    rowNumber,
-    complexStructures,
-    paymentStatus,
-}) {
-    if (!paymentStatus) {
-        console.log("Payment Status is empty. Skipping.");
-        return;
-    }
-
-    const columns = getPaymentStatusColumns(complexStructures);
-
-    if (!columns.length) {
-        console.log("No matching Complex Structures.");
-        return;
-    }
-
-    const { spreadsheetId } = SHEETS.principalAdmin;
-
-    const data = columns.map((column) => ({
-        range: `'${sheetName.replace(/'/g, "''")}'!${column}${rowNumber}`,
-        values: [[paymentStatus]],
-    }));
-
-    const response = await sheets.spreadsheets.values.batchUpdate({
-        spreadsheetId,
-        requestBody: {
-            valueInputOption: "RAW",
-            data,
-        },
-    });
-
-    console.log(
-        `✅ Payment Status updated in ${columns.join(", ")}${rowNumber}`
-    );
-
-    return response.data;
 }
 
 async function handleDealChanged(deal) {
@@ -224,6 +167,14 @@ async function handleDealDeleted(meta, previous) {
 
 const activePandaDocJobs = new Set();
 
+const FERIA_FOLDERS = {
+    ICE: "ICE / IGBA 27",
+    iGBA: "ICE / IGBA 27",
+    ISE: "ISE 27",
+    MWC: "MWC 27",
+    "4YFN": "4YFN 27",
+};
+
 export async function handlePandaDocDownloadWebhook(payload) {
     const { meta, data, previous } = payload;
 
@@ -257,48 +208,62 @@ export async function handlePandaDocDownloadWebhook(payload) {
             return;
         }
 
-        const templates = await getRequiredPandaDocTemplates(data);
+        const requiredSuffixes = await getRequiredTemplateSuffixes(data);
 
-        console.log(`[PANDADOC] ${templates.length} templates required`);
-
-        const documents = [];
-
-        // Sequential processing to reduce API pressure
-        for (const template of templates) {
-            console.log(`[PANDADOC] Creating ${template.name}`);
-
-            const document = await createPandaDocDocumentFromTemplate(
-                data,
-                template
-            );
-
-            if (!document?.id) {
-                throw new Error(`Document creation failed: ${template.name}`);
-            }
-
-            documents.push(document);
-        }
-
-        if (documents.length !== templates.length) {
-            throw new Error("Not all PandaDoc documents were created");
-        }
-
-        // Transfer only after all documents are created
-        const transfer = await transferPandaDocDocuments(
-            documents,
-            process.env.GOOGLE_DRIVE_FOLDER_ID,
-            feria
+        const templates = await getRequiredGoogleDriveTemplates(
+            drive,
+            requiredSuffixes,
+            process.env.GOOGLE_DRIVE_TEMPLATES_FOLDER_ID
         );
 
-        if (
-            !transfer.success ||
-            transfer.uploadedFiles.length !== documents.length
-        ) {
-            throw new Error(
-                `[GOOGLE DRIVE] Transfer failed: ${JSON.stringify(
-                    transfer.errors
-                )}`
+        // 3. Find destination folder
+        const folderName = FERIA_FOLDERS[feria];
+
+        if (!folderName) {
+            throw new Error(`Unsupported feria: ${feria}`);
+        }
+
+        const targetFolderId = await findGoogleDriveFolder(
+            process.env.GOOGLE_DRIVE_FOLDER_ID,
+            folderName
+        );
+
+        if (!targetFolderId) {
+            throw new Error(`Destination folder not found: ${folderName}`);
+        }
+
+        // 4. Generate and upload each PDF
+        for (const template of templates) {
+            const pdfBuffer = await downloadGoogleDrivePdf(drive, template.id);
+
+            const tokenValues = await buildTokenValues(data, template.type);
+
+            const completedPdf = await createPdfFromTemplate(
+                pdfBuffer,
+                tokenValues
             );
+
+            let fileName = template.name;
+
+            for (const [token, value] of Object.entries(tokenValues)) {
+                fileName = fileName.replaceAll(`[${token}]`, String(value));
+            }
+
+            if (/\[Deal\.[^\]]+\]/.test(fileName)) {
+                throw new Error(`Unresolved tokens in filename: ${fileName}`);
+            }
+
+            if (!fileName.toLowerCase().endsWith(".pdf")) {
+                fileName += ".pdf";
+            }
+
+            await uploadPdfToGoogleDrive(
+                completedPdf,
+                fileName,
+                targetFolderId
+            );
+
+            console.log(`[PDF] Uploaded: ${fileName}`);
         }
 
         // Move to final stage only after all operations succeed

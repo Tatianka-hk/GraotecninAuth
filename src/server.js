@@ -101,19 +101,6 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/webhooks/google-sheets") {
-        if (!isWebhookAuthorized(req, "googleSheets")) {
-            res.writeHead(401, {
-                "Content-Type": "application/json",
-            });
-
-            res.end(
-                JSON.stringify({
-                    error: "Unauthorized",
-                })
-            );
-
-            return;
-        }
         try {
             const payload = await parseJsonBody(req);
             const result = await handleGoogleSheetsWebhook(payload);

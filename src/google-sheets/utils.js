@@ -1,5 +1,5 @@
 import { google } from "googleapis";
-import { SHEETS, templateNameSheet } from "./static.js";
+import { SHEETS, templateNameSheet, paymentStatusMap } from "./static.js";
 import { ALLOWED_FERIAS } from "../pipedrive/static.js";
 
 const auth = new google.auth.GoogleAuth({
@@ -442,4 +442,76 @@ export async function setCSCreatedTrue(dealId) {
     );
 
     return { dealId, row, column: "P", value: true };
+}
+
+const STRUCTURE_COLUMNS = {
+    Rigging: "Z",
+    "Double Deck": "AA",
+    Over4: "AB",
+    Grandstand: "AC",
+    Tarima: "AD",
+    Carpa: "AE",
+    Exterior: "AF",
+    Special: "AG",
+    "CBE/ICN": "AH",
+};
+
+export function getPaymentStatusColumns(complexStructures = []) {
+    const structures = Array.isArray(complexStructures)
+        ? complexStructures
+        : [complexStructures];
+
+    return [
+        ...new Set(
+            structures
+                .map((structure) => STRUCTURE_COLUMNS[structure])
+                .filter(Boolean)
+        ),
+    ];
+}
+function getSheetsStatus(pipedriveValue) {
+    const foundEntry = Object.entries(paymentStatusMap).find(
+        ([sheetVal, pipedriveVal]) => pipedriveVal === pipedriveValue
+    );
+
+    return foundEntry ? foundEntry[0] : "Carrito pendiente";
+}
+export async function updatePaymentStatusInSheet({
+    sheetName,
+    rowNumber,
+    complexStructures,
+    paymentStatus,
+}) {
+    if (!paymentStatus) {
+        console.log("Payment Status is empty. Skipping.");
+        return;
+    }
+
+    const columns = getPaymentStatusColumns(complexStructures);
+
+    if (!columns.length) {
+        console.log("No matching Complex Structures.");
+        return;
+    }
+
+    const { spreadsheetId } = SHEETS.principalAdmin;
+
+    const data = columns.map((column) => ({
+        range: `'${sheetName.replace(/'/g, "''")}'!${column}${rowNumber}`,
+        values: [[getSheetsStatus(paymentStatus)]],
+    }));
+
+    const response = await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+            valueInputOption: "RAW",
+            data,
+        },
+    });
+
+    console.log(
+        `✅ Payment Status updated in ${columns.join(", ")}${rowNumber}`
+    );
+
+    return response.data;
 }

@@ -4,11 +4,15 @@ const apiBaseUrl = (
 
 const apiToken = process.env.PIPEDRIVE_API_TOKEN;
 
-export const request = async (path) => {
+export const request = async (path, options = {}) => {
     const response = await fetch(`${apiBaseUrl}${path}`, {
+        ...options,
+        method: options.method || "GET",
         headers: {
             "x-api-token": apiToken,
             Accept: "application/json",
+            "Content-Type": "application/json",
+            ...options.headers,
         },
     });
 

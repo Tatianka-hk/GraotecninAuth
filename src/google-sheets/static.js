@@ -18,3 +18,11 @@ export const SHEETS = {
 
 export const sheetTypes = ["controlVisados", "principalAdmin"];
 export const templateNameSheet = "Template";
+
+export const paymentStatusMap = {
+    "Carrito hecho": "Carrito hecho",
+    "Carrito parcialmente hecho": "Carrito parcialmente pagado",
+    "Carrito pendiente": "(Ninguno)",
+    "Carrito pagado": "Pagado",
+    Facturado: "Cliente Histórico",
+};
