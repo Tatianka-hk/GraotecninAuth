@@ -78,6 +78,8 @@ export const PIPEDRIVE_FIELDS = {
 };
 
 export const FERIA_FIELD = "feria";
+export const EXCLUDED_PREFIXES = ["FPA", "CAL", "GEN"];
+export const YEAR = 2027;
 
 export const ALLOWED_FERIAS = new Set(["MWC", "4YFN", "ISE", "iGBA", "ICE"]);
 

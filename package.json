@@ -17,6 +17,7 @@
         "register:google-drive": "node --env-file=.env scripts/google-drive-auth.js",
         "find:deal-fields": "node --env-file=.env scripts/find-deal-fields.js",
         "find:pipedrive-stage": "node --env-file=.env scripts/get-pipedrive-stage.js",
+        "rebuild:sheets-2027": "node --env-file=.env scripts/rebuild-sheets.js --execute",
         "test": "node --test"
     },
     "dependencies": {
