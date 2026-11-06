@@ -114,6 +114,7 @@ const SELECT_FIELDS = new Set([
     "S Profesión",
 
     "Tipo Sala Total",
+    "Tipo Salas",
     "Uso",
 ]);
 
@@ -144,15 +145,6 @@ const getDealValue = async (deal, fieldName) => {
 
         const startDate = dateRange.from;
         const endDate = dateRange.until;
-        console.log("[PIPEDRIVE] Fechas Celebración:", {
-            startDate,
-            endDate,
-        });
-
-        console.log("[PIPEDRIVE] Fechas Celebración:", {
-            startDate,
-            endDate,
-        });
 
         if (fieldName === "Fechas Celebración.StartDate") {
             return startDate ?? null;
@@ -265,7 +257,7 @@ const getDealValue = async (deal, fieldName) => {
 
     const raw = getCustomFieldValue(deal, fieldKey);
 
-    console.log(raw, fieldKey);
+    console.log(raw, fieldName);
 
     if (isEmpty(raw)) return null;
 
