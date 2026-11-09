@@ -172,12 +172,12 @@ def get_line_rectangles(chars):
 
 
 def insert_replacement(page, token_chars, value):
-    """Insert replacement at the original token position."""
     if not value:
         return
 
     first = token_chars[0]
     rect = first["rect"]
+
     original_size = first["size"]
 
     x = rect.x0
@@ -185,14 +185,18 @@ def insert_replacement(page, token_chars, value):
 
     fontsize = min(original_size, 10)
 
-    # Limit text to available page width.
-    available_width = max(10, page.rect.width - x - 10)
+    # Використовуємо Unicode-шрифт
+    font = pymupdf.Font("cjk")
+
+    available_width = max(
+        10,
+        page.rect.width - x - 10
+    )
 
     while fontsize > 4:
-        width = pymupdf.get_text_length(
+        width = font.text_length(
             value,
-            fontname="helv",
-            fontsize=fontsize,
+            fontsize=fontsize
         )
 
         if width <= available_width:
@@ -200,15 +204,19 @@ def insert_replacement(page, token_chars, value):
 
         fontsize -= 0.5
 
+    page.insert_font(
+        fontname="unicode",
+        fontbuffer=font.buffer
+    )
+
     page.insert_text(
         (x, baseline),
         value,
         fontsize=fontsize,
-        fontname="helv",
+        fontname="unicode",
         color=BLACK,
-        overlay=True,
+        overlay=True
     )
-
 
 def replace_tokens(input_path, output_path, values):
     values = normalize_values(values)
