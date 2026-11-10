@@ -218,6 +218,40 @@ async function prepareSheets() {
     return { controlTabs, principalName };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isQuotaError(error) {
+    const message = String(error?.message ?? "");
+
+    return (
+        error?.code === 429 ||
+        error?.status === 429 ||
+        /quota exceeded|rate limit exceeded|RESOURCE_EXHAUSTED/i.test(message)
+    );
+}
+
+async function withRetry(fn, maxRetries = 6) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await fn();
+        } catch (error) {
+            if (!isQuotaError(error) || attempt >= maxRetries) {
+                throw error;
+            }
+
+            const delay =
+                Math.min(60000, 2000 * 2 ** attempt) +
+                Math.floor(Math.random() * 1000);
+
+            console.warn(
+                `[QUOTA] Retry ${attempt + 1}/${maxRetries} ` + `in ${delay}ms`
+            );
+
+            await sleep(delay);
+        }
+    }
+}
+
 async function rebuildSheets(deals, targets) {
     const { controlTabs, principalName } = targets;
 
@@ -242,25 +276,29 @@ async function rebuildSheets(deals, targets) {
         const controlSheet = `${feria} 27`;
 
         try {
-            await appendDealRow("principalAdmin", principalName, data);
+            await withRetry(() =>
+                appendDealRow("principalAdmin", principalName, data)
+            );
 
             stats.principalAdmin++;
 
-            // Payment Status is written to matching
-            // structure columns Z–AH.
             if (data.paymentStatus) {
                 const rowNumber =
                     SHEETS.principalAdmin.startRow + stats.principalAdmin - 1;
 
-                await updatePaymentStatusInSheet({
-                    sheetName: principalName,
-                    rowNumber,
-                    complexStructures: data.complexStructures,
-                    paymentStatus: data.paymentStatus,
-                });
+                await withRetry(() =>
+                    updatePaymentStatusInSheet({
+                        sheetName: principalName,
+                        rowNumber,
+                        complexStructures: data.complexStructures,
+                        paymentStatus: data.paymentStatus,
+                    })
+                );
             }
 
-            await appendDealRow("controlVisados", controlSheet, data);
+            await withRetry(() =>
+                appendDealRow("controlVisados", controlSheet, data)
+            );
 
             stats.controlVisados++;
 
@@ -272,7 +310,11 @@ async function rebuildSheets(deals, targets) {
             });
 
             console.error(`[ERROR] Deal #${data.dealId}:`, error.message);
+            await sleep(5000);
         }
+
+        // Temporary rate limiting
+        await sleep(5000);
     }
 
     return stats;

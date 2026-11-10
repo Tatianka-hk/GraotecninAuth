@@ -2,20 +2,37 @@
 import sys
 import json
 import re
-from collections import defaultdict
+import os
+from pathlib import Path
 
 import pymupdf
 
 
 TOKEN_RE = re.compile(r"\[[A-Za-z_][A-Za-z0-9_.]*\]")
 
-# Білий колір для очищення області токена
-WHITE = (1, 1, 1)
 BLACK = (0, 0, 0)
+MIN_FONT_SIZE = 7
+
+FONT_CANDIDATES = [
+    os.environ.get("PDF_FONT_PATH", ""),
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+]
+
+
+def find_font():
+    for path in FONT_CANDIDATES:
+        if path and Path(path).is_file():
+            return path
+
+    raise FileNotFoundError(
+        "No Unicode font found. Install fonts-dejavu-core "
+        "or configure PDF_FONT_PATH."
+    )
 
 
 def normalize_values(values):
-    """Normalize JSON keys to [Token.Name]."""
     result = {}
 
     for key, value in values.items():
@@ -29,308 +46,366 @@ def normalize_values(values):
     return result
 
 
-def get_page_lines(page):
-    """Extract text lines, spans and individual characters."""
-    raw = page.get_text("rawdict", sort=True)
+def get_block_lines(block):
     lines = []
 
-    for block_index, block in enumerate(raw["blocks"]):
-        if "lines" not in block:
+    for line in block.get("lines", []):
+        spans = line.get("spans", [])
+
+        if not spans:
             continue
 
-        for line_index, line in enumerate(block["lines"]):
-            chars = []
-            sizes = []
+        text = "".join(span.get("text", "") for span in spans)
 
-            for span in line["spans"]:
-                for char in span["chars"]:
-                    chars.append({
-                        "c": char["c"],
-                        "rect": pymupdf.Rect(char["bbox"]),
-                        "size": span["size"],
-                    })
-                    sizes.append(span["size"])
-
-            if chars:
-                lines.append({
-                    "block": block_index,
-                    "line": line_index,
-                    "chars": chars,
-                    "text": "".join(c["c"] for c in chars),
-                })
+        if text.strip():
+            lines.append({
+                "text": text,
+                "rect": pymupdf.Rect(line["bbox"]),
+                "spans": spans,
+            })
 
     return lines
 
-def find_page_tokens(page, expected_tokens):
-    raw = page.get_text("rawdict", sort=False)
-    lines = []
 
-    for block in raw["blocks"]:
+def get_block_text(lines, is_paragraph):
+    texts = [line["text"] for line in lines]
+
+    if is_paragraph:
+        return " ".join(text.strip() for text in texts)
+
+    return "\n".join(texts)
+
+
+def replace_values(text, values):
+    def substitute(match):
+        token = match.group(0)
+        return values.get(token, token)
+
+    return TOKEN_RE.sub(substitute, text)
+
+
+def get_original_font_size(lines):
+    sizes = []
+
+    for line in lines:
+        for span in line["spans"]:
+            if span.get("text", "").strip():
+                sizes.append(float(span["size"]))
+
+    if not sizes:
+        return 10
+
+    # Most common original font size
+    rounded = [round(size, 1) for size in sizes]
+
+    return max(
+        set(rounded),
+        key=rounded.count
+    )
+
+
+def get_original_color(lines):
+    colors = []
+
+    for line in lines:
+        for span in line["spans"]:
+            if span.get("text", "").strip():
+                colors.append(span.get("color", 0))
+
+    if not colors:
+        return BLACK
+
+    integer = max(set(colors), key=colors.count)
+
+    return (
+        ((integer >> 16) & 255) / 255,
+        ((integer >> 8) & 255) / 255,
+        (integer & 255) / 255,
+    )
+
+
+def is_paragraph_block(lines, block_rect, page):
+    if len(lines) < 2:
+        return False
+
+    # Wide blocks are treated as flowing paragraphs.
+    if block_rect.width >= page.rect.width * 0.52:
+        return True
+
+    return False
+
+
+def get_available_rect(page, block, all_blocks, is_paragraph):
+    rect = pymupdf.Rect(block["bbox"])
+
+    left = rect.x0
+    top = rect.y0
+
+    margin_right = max(20, page.rect.width * 0.05)
+
+    if is_paragraph:
+        right = page.rect.width - margin_right
+    else:
+        right = page.rect.width - margin_right
+
+        # Avoid text belonging to another column
+        # on the same horizontal row.
+        for other in all_blocks:
+            if other is block or "lines" not in other:
+                continue
+
+            other_rect = pymupdf.Rect(other["bbox"])
+
+            vertically_overlaps = (
+                other_rect.y0 < rect.y1
+                and other_rect.y1 > rect.y0
+            )
+
+            if (
+                vertically_overlaps
+                and other_rect.x0 > rect.x1
+            ):
+                right = min(right, other_rect.x0 - 5)
+
+    right = max(right, rect.x1 + 2)
+
+    # Find next text block below the current block
+    bottom = page.rect.height - 20
+
+    for other in all_blocks:
+        if other is block or "lines" not in other:
+            continue
+
+        other_rect = pymupdf.Rect(other["bbox"])
+
+        horizontally_overlaps = (
+            other_rect.x0 < right
+            and other_rect.x1 > left
+        )
+
+        if (
+            horizontally_overlaps
+            and other_rect.y0 >= rect.y1 - 0.5
+        ):
+            bottom = min(bottom, other_rect.y0 - 2)
+
+    # Keep at least the original block's height.
+    bottom = max(bottom, rect.y1 + 2)
+
+    return pymupdf.Rect(
+        left,
+        top,
+        right,
+        bottom
+    )
+
+
+def fit_text(page, rect, text, font_name, original_size,
+             color, align, is_paragraph):
+    fontsize = original_size
+
+    while fontsize >= MIN_FONT_SIZE:
+        # insert_textbox returns negative when text
+        # does not fit in the rectangle.
+        result = page.insert_textbox(
+            rect,
+            text,
+            fontname=font_name,
+            fontsize=fontsize,
+            color=color,
+            align=align,
+            lineheight=1.12 if is_paragraph else 1.0,
+            overlay=True,
+        )
+
+        if result >= 0:
+            return fontsize
+
+        fontsize -= 0.25
+
+    raise ValueError(
+        f"Replacement text does not fit: {text[:100]!r}. "
+        f"Available rectangle: {rect}"
+    )
+
+
+def prepare_replacements(page, values):
+    raw = page.get_text("dict", sort=False)
+    blocks = raw["blocks"]
+
+    replacements = []
+
+    for block in blocks:
         if "lines" not in block:
             continue
 
-        for line in block["lines"]:
-            chars = []
+        lines = get_block_lines(block)
 
-            for span in line["spans"]:
-                for char in span["chars"]:
-                    chars.append({
-                        "c": char["c"],
-                        "rect": pymupdf.Rect(char["bbox"]),
-                        "size": span["size"],
-                    })
+        if not lines:
+            continue
 
-            if chars:
-                lines.append(chars)
+        block_rect = pymupdf.Rect(block["bbox"])
 
-    # Перевіряємо токени всередині кожного рядка
-    # та між вертикально сусідніми рядками.
-    sequences = []
-
-    for i, line in enumerate(lines):
-        sequences.append(line)
-
-        combined = list(line)
-        previous_rect = line[-1]["rect"]
-
-        for next_line in lines[i + 1:i + 4]:
-            next_rect = next_line[0]["rect"]
-
-            # Перенесення має бути поруч вертикально
-            if not (
-                0 <= next_rect.y0 - previous_rect.y0 <= 35
-                and abs(next_rect.x0 - line[0]["rect"].x0) <= 25
-            ):
-                break
-
-            combined.extend(next_line)
-            sequences.append(list(combined))
-            previous_rect = next_rect
-
-    results = []
-    seen = set()
-
-    for sequence in sequences:
-        text = "".join(c["c"] for c in sequence)
-
-        for token in expected_tokens:
-            start = 0
-
-            while True:
-                position = text.find(token, start)
-
-                if position == -1:
-                    break
-
-                token_chars = sequence[
-                    position:position + len(token)
-                ]
-
-                signature = (
-                    token,
-                    round(token_chars[0]["rect"].x0, 2),
-                    round(token_chars[0]["rect"].y0, 2),
-                )
-
-                if signature not in seen:
-                    seen.add(signature)
-                    results.append({
-                        "token": token,
-                        "chars": token_chars,
-                    })
-
-                start = position + len(token)
-
-    return results
-
-def get_line_rectangles(chars):
-    """
-    Group token characters by their visual line
-    and return one rectangle per line.
-    """
-    groups = defaultdict(list)
-
-    for char in chars:
-        rect = char["rect"]
-
-        # Characters on the same visual line have
-        # approximately the same vertical position.
-        key = round(rect.y0 / 3) * 3
-        groups[key].append(rect)
-
-    rectangles = []
-
-    for rects in groups.values():
-        merged = pymupdf.Rect(rects[0])
-
-        for rect in rects[1:]:
-            merged |= rect
-
-        rectangles.append(merged)
-
-    return rectangles
-
-
-def insert_replacement(page, token_chars, value):
-    if not value:
-        return
-
-    first = token_chars[0]
-    rect = first["rect"]
-
-    original_size = first["size"]
-
-    x = rect.x0
-    baseline = rect.y1 - original_size * 0.2
-
-    fontsize = min(original_size, 10)
-
-    # Використовуємо Unicode-шрифт
-    font = pymupdf.Font("cjk")
-
-    available_width = max(
-        10,
-        page.rect.width - x - 10
-    )
-
-    while fontsize > 4:
-        width = font.text_length(
-            value,
-            fontsize=fontsize
+        paragraph = is_paragraph_block(
+            lines,
+            block_rect,
+            page
         )
 
-        if width <= available_width:
-            break
+        original_text = get_block_text(
+            lines,
+            paragraph
+        )
 
-        fontsize -= 0.5
+        tokens = TOKEN_RE.findall(original_text)
 
-    page.insert_font(
-        fontname="unicode",
-        fontbuffer=font.buffer
-    )
+        if not tokens:
+            continue
 
-    page.insert_text(
-        (x, baseline),
-        value,
-        fontsize=fontsize,
-        fontname="unicode",
-        color=BLACK,
-        overlay=True
-    )
+        matched = [t for t in tokens if t in values]
+
+        if not matched:
+            continue
+
+        missing = [t for t in tokens if t not in values]
+
+        if missing:
+            raise ValueError(
+                "Missing token values: " + ", ".join(sorted(set(missing)))
+            )
+
+        new_text = replace_values(original_text, values)
+
+        original_size = get_original_font_size(lines)
+        original_color = get_original_color(lines)
+
+        target_rect = get_available_rect(
+            page,
+            block,
+            blocks,
+            paragraph
+        )
+
+        replacements.append({
+            "original_rect": block_rect,
+            "target_rect": target_rect,
+            "text": new_text,
+            "fontsize": original_size,
+            "color": original_color,
+            "paragraph": paragraph,
+            "tokens": tokens,
+        })
+
+    return replacements
+
 
 def replace_tokens(input_path, output_path, values):
     values = normalize_values(values)
 
+    font_path = find_font()
+
     doc = pymupdf.open(input_path)
 
     used_tokens = set()
-    detected_tokens = set()
-    unresolved_tokens = set()
     total_replacements = 0
 
     try:
-        # First pass: validate all detected tokens.
-        page_matches = []
+        for page_number, page in enumerate(doc, start=1):
 
-        for page_index, page in enumerate(doc):
-            matches = find_page_tokens(page, values.keys())
-            page_matches.append(matches)
-
-            for match in matches:
-                detected_tokens.add(match["token"])
-
-        print(
-            "[PDF] Detected tokens:",
-            sorted(detected_tokens),
-            flush=True,
-        )
-
-        unresolved_tokens = detected_tokens - set(values.keys())
-
-        if unresolved_tokens:
-            raise ValueError(
-                "Tokens without values: "
-                + ", ".join(sorted(unresolved_tokens))
-            )
-
-        if not detected_tokens:
-            raise ValueError(
-                "No tokens detected in PDF. "
-                "Check whether the PDF contains selectable text."
-            )
-
-        # Second pass: replace tokens.
-        for page_index, page in enumerate(doc):
-            matches = page_matches[page_index]
-            replacements = []
-
-            for match in matches:
-                token = match["token"]
-
-                if token not in values:
-                    continue
-
-                token_chars = match["chars"]
-                rects = get_line_rectangles(token_chars)
-
-                replacements.append({
-                    "token": token,
-                    "chars": token_chars,
-                    "value": values[token],
-                })
-
-                # Redact only token character regions.
-                for rect in rects:
-                    page.add_redact_annot(
-                        rect,
-                        fill=False,
-                        cross_out=False,
-                    )
-
-                used_tokens.add(token)
-                total_replacements += 1
+            replacements = prepare_replacements(page, values)
 
             if not replacements:
                 continue
 
-            # Preserve page images and vector drawings.
+            # Register Unicode-compatible font
+            font_name = "ReplacementUnicode"
+
+            page.insert_font(
+                fontname=font_name,
+                fontfile=font_path
+            )
+
+            # Remove complete original text blocks.
+            for item in replacements:
+                rect = pymupdf.Rect(item["original_rect"])
+
+                # Small padding avoids leftover glyphs.
+                rect.x0 -= 0.3
+                rect.y0 -= 0.3
+                rect.x1 += 0.3
+                rect.y1 += 0.3
+
+                page.add_redact_annot(
+                    rect,
+                    fill=False,
+                    cross_out=False
+                )
+
+            # Keep images and vector elements.
             page.apply_redactions(
                 images=0,
                 graphics=0,
-                text=0,
+                text=0
             )
 
-            for replacement in replacements:
-                insert_replacement(
-                    page,
-                    replacement["chars"],
-                    replacement["value"],
+            # Restore text with new values and layout.
+            for item in replacements:
+                align = (
+                    pymupdf.TEXT_ALIGN_JUSTIFY
+                    if item["paragraph"]
+                    else pymupdf.TEXT_ALIGN_LEFT
                 )
 
-        unused_values = set(values.keys()) - used_tokens
+                fontsize = fit_text(
+                    page=page,
+                    rect=item["target_rect"],
+                    text=item["text"],
+                    font_name=font_name,
+                    original_size=item["fontsize"],
+                    color=item["color"],
+                    align=align,
+                    is_paragraph=item["paragraph"],
+                )
 
-        if unused_values:
-            print(
-                "[PDF] Unused JSON values:",
-                sorted(unused_values),
-                flush=True,
+                used_tokens.update(item["tokens"])
+                total_replacements += len(item["tokens"])
+
+                print(
+                    f"[PDF] Page {page_number}: "
+                    f"replaced {item['tokens']} "
+                    f"(font {item['fontsize']} -> {fontsize})",
+                    flush=True
+                )
+
+        if not total_replacements:
+            raise ValueError(
+                "No tokens replaced. Check that the PDF "
+                "contains selectable text and matching tokens."
             )
 
-        print(
-            f"[PDF] Total replacements: {total_replacements}",
-            flush=True,
-        )
+        unused = set(values) - used_tokens
 
-        # Save to a new PDF.
+        if unused:
+            print(
+                "[PDF] Unused values:",
+                sorted(unused),
+                flush=True
+            )
+
         doc.save(
             output_path,
             garbage=4,
-            deflate=True,
+            deflate=True
+        )
+
+        print(
+            f"[PDF] Total replacements: {total_replacements}",
+            flush=True
         )
 
         print(
             f"[PDF] Generated: {output_path}",
-            flush=True,
+            flush=True
         )
 
     finally:
@@ -342,7 +417,7 @@ if __name__ == "__main__":
         print(
             "Usage: python replace_tokens.py "
             "<input.pdf> <output.pdf> <tokens.json>",
-            file=sys.stderr,
+            file=sys.stderr
         )
         sys.exit(1)
 
@@ -350,7 +425,11 @@ if __name__ == "__main__":
     output_path = sys.argv[2]
     tokens_path = sys.argv[3]
 
-    with open(tokens_path, "r", encoding="utf-8") as f:
-        values = json.load(f)
+    with open(tokens_path, "r", encoding="utf-8") as file:
+        values = json.load(file)
 
-    replace_tokens(input_path, output_path, values)
+    replace_tokens(
+        input_path,
+        output_path,
+        values
+    )

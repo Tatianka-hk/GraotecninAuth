@@ -4,7 +4,7 @@ export const SHEETS = {
         sheetName: process.env.CONTROL_VISADOS_SHEET_NAME,
         dealIdColumn: "AX",
         statusColumn: "AS",
-        startRow: 4,
+        startRow: 6,
     },
 
     principalAdmin: {
