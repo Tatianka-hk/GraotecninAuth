@@ -311,25 +311,17 @@ def replace_tokens(input_path, output_path, values):
 
     try:
         for page_number, page in enumerate(doc, start=1):
-
             replacements = prepare_replacements(page, values)
 
             if not replacements:
                 continue
 
-            # Register Unicode-compatible font
             font_name = "ReplacementUnicode"
 
-            page.insert_font(
-                fontname=font_name,
-                fontfile=font_path
-            )
-
-            # Remove complete original text blocks.
+            # 1. Mark original text blocks for removal
             for item in replacements:
                 rect = pymupdf.Rect(item["original_rect"])
 
-                # Small padding avoids leftover glyphs.
                 rect.x0 -= 0.3
                 rect.y0 -= 0.3
                 rect.x1 += 0.3
@@ -341,14 +333,20 @@ def replace_tokens(input_path, output_path, values):
                     cross_out=False
                 )
 
-            # Keep images and vector elements.
+            # 2. Apply redactions BEFORE registering the font
             page.apply_redactions(
                 images=0,
                 graphics=0,
                 text=0
             )
 
-            # Restore text with new values and layout.
+            # 3. Register Unicode font AFTER redactions
+            page.insert_font(
+                fontname=font_name,
+                fontfile=font_path
+            )
+
+            # 4. Insert replacement text
             for item in replacements:
                 align = (
                     pymupdf.TEXT_ALIGN_JUSTIFY
@@ -376,6 +374,7 @@ def replace_tokens(input_path, output_path, values):
                     f"(font {item['fontsize']} -> {fontsize})",
                     flush=True
                 )
+
 
         if not total_replacements:
             raise ValueError(
