@@ -5,8 +5,15 @@ import {
     STRUCTURE_TEMPLATE_MAPPING,
     ROOM_TEMPLATE_MAPPING,
 } from "./static.js";
-
+import {
+    uploadPdfToGoogleDrive,
+    findGoogleDriveFolder,
+} from "../googleDrive/utils.js";
 import { getFieldLabels } from "./utils.js";
+import {
+    searchPandaDocTemplates,
+    downloadPandaDocPdf,
+} from "../panda-doc/utils.js";
 
 export const validateWebhookPayload = async (meta, data, previous) => {
     if (meta?.action !== "change") {
