@@ -12,18 +12,11 @@ import {
 import { sheetTypes } from "../google-sheets/static.js";
 import {
     validateWebhookPayload,
+    getRequiredPandaDocTemplates,
+    transferPandaDocDocuments,
     moveDealToStage,
-    getRequiredTemplateSuffixes,
 } from "./download-file-utils.js";
-import {
-    findGoogleDriveFolder,
-    uploadPdfToGoogleDrive,
-} from "../googleDrive/utils.js";
-import { downloadGoogleDrivePdf } from "../googleDrive/download-template.js";
-import { buildTokenValues } from "./docs.js";
-import { createPdfFromTemplate } from "../pdf/create-document.js";
-import { getRequiredGoogleDriveTemplates } from "../googleDrive/templates.js";
-import { drive } from "../googleDrive/auth.js";
+import { createPandaDocDocumentFromTemplate } from "./docs.js";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -133,6 +126,7 @@ async function handleDealChanged(deal) {
                 `✅ Updated ${type}, row ${rowNumber}, Deal #${deal.id}`
             );
         }
+        // await updateSmartsheetFromDeal(deal);
     } catch (error) {
         console.error("Error handling deal change:", error.message);
     }
@@ -167,14 +161,6 @@ async function handleDealDeleted(meta, previous) {
 
 const activePandaDocJobs = new Set();
 
-const FERIA_FOLDERS = {
-    ICE: "ICE / IGBA 27",
-    iGBA: "ICE / IGBA 27",
-    ISE: "ISE 27",
-    MWC: "MWC 27",
-    "4YFN": "4YFN 27",
-};
-
 export async function handlePandaDocDownloadWebhook(payload) {
     const { meta, data, previous } = payload;
 
@@ -208,62 +194,48 @@ export async function handlePandaDocDownloadWebhook(payload) {
             return;
         }
 
-        const requiredSuffixes = await getRequiredTemplateSuffixes(data);
+        const templates = await getRequiredPandaDocTemplates(data);
 
-        const templates = await getRequiredGoogleDriveTemplates(
-            drive,
-            requiredSuffixes,
-            process.env.GOOGLE_DRIVE_TEMPLATES_FOLDER_ID
-        );
+        console.log(`[PANDADOC] ${templates.length} templates required`);
 
-        // 3. Find destination folder
-        const folderName = FERIA_FOLDERS[feria];
+        const documents = [];
 
-        if (!folderName) {
-            throw new Error(`Unsupported feria: ${feria}`);
-        }
-
-        const targetFolderId = await findGoogleDriveFolder(
-            process.env.GOOGLE_DRIVE_FOLDER_ID,
-            folderName
-        );
-
-        if (!targetFolderId) {
-            throw new Error(`Destination folder not found: ${folderName}`);
-        }
-
-        // 4. Generate and upload each PDF
+        // Sequential processing to reduce API pressure
         for (const template of templates) {
-            const pdfBuffer = await downloadGoogleDrivePdf(drive, template.id);
+            console.log(`[PANDADOC] Creating ${template.name}`);
 
-            const tokenValues = await buildTokenValues(data, template.type);
-
-            const completedPdf = await createPdfFromTemplate(
-                pdfBuffer,
-                tokenValues
+            const document = await createPandaDocDocumentFromTemplate(
+                data,
+                template
             );
 
-            let fileName = template.name;
-
-            for (const [token, value] of Object.entries(tokenValues)) {
-                fileName = fileName.replaceAll(`[${token}]`, String(value));
+            if (!document?.id) {
+                throw new Error(`Document creation failed: ${template.name}`);
             }
 
-            if (/\[Deal\.[^\]]+\]/.test(fileName)) {
-                throw new Error(`Unresolved tokens in filename: ${fileName}`);
-            }
+            documents.push(document);
+        }
 
-            if (!fileName.toLowerCase().endsWith(".pdf")) {
-                fileName += ".pdf";
-            }
+        if (documents.length !== templates.length) {
+            throw new Error("Not all PandaDoc documents were created");
+        }
 
-            await uploadPdfToGoogleDrive(
-                completedPdf,
-                fileName,
-                targetFolderId
+        // Transfer only after all documents are created
+        const transfer = await transferPandaDocDocuments(
+            documents,
+            process.env.GOOGLE_DRIVE_FOLDER_ID,
+            feria
+        );
+
+        if (
+            !transfer.success ||
+            transfer.uploadedFiles.length !== documents.length
+        ) {
+            throw new Error(
+                `[GOOGLE DRIVE] Transfer failed: ${JSON.stringify(
+                    transfer.errors
+                )}`
             );
-
-            console.log(`[PDF] Uploaded: ${fileName}`);
         }
 
         // Move to final stage only after all operations succeed

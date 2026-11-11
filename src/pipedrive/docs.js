@@ -521,62 +521,157 @@ const REQUIRED_TOKENS_BY_TEMPLATE = {
         "Deal.Fechas Montaje General.EndDate",
     ],
 };
-
-export const buildTokenValues = async (deal, templateType) => {
+export const createPandaDocDocumentFromTemplate = async (deal, template) => {
     if (!deal?.id) {
         throw new Error("Missing Pipedrive deal");
     }
 
-    if (!templateType) {
-        throw new Error("Missing template type");
+    if (!template?.id) {
+        throw new Error("Missing PandaDoc template");
     }
 
-    // 1. Get required tokens for template
-    const requiredTokens = REQUIRED_TOKENS_BY_TEMPLATE[templateType];
-
-    if (!requiredTokens) {
-        throw new Error(
-            `Required tokens not configured for template: ${templateType}`
+    try {
+        // 1. Get template details
+        const details = await pandaDocRequest(
+            `/templates/${encodeURIComponent(template.id)}/details`
         );
-    }
 
-    const tokenValues = {};
-    const missing = [];
+        const requiredTokens = REQUIRED_TOKENS_BY_TEMPLATE[template.type];
 
-    // 2. Resolve each token
-    for (const token of requiredTokens) {
-        const sourceField = FIELD_MAPPING[token];
+        if (!requiredTokens) {
+            throw new Error(
+                `Required tokens not configured for ${template.type}`
+            );
+        }
+        const tokens = [];
+        const fields = {};
+        const missing = [];
 
-        if (!sourceField) {
-            missing.push(`Unmapped token: ${token}`);
-            continue;
+        // 2. Fill PandaDoc tokens
+        for (const token of requiredTokens) {
+            const sourceField = FIELD_MAPPING[token];
+
+            if (!sourceField) {
+                missing.push(`Unmapped token: ${token}`);
+                continue;
+            }
+
+            const value = await getDealValue(deal, sourceField);
+
+            if (isEmpty(value)) {
+                missing.push(`Empty token: ${token}`);
+                continue;
+            }
+
+            tokens.push({
+                name: token,
+                value: String(value),
+            });
         }
 
-        // Use existing Pipedrive field resolver
-        const value = await getDealValue(deal, sourceField);
-        console.log(`[PDF] Resolved value for ${sourceField}:`, value);
+        console.log("[PANDADOC] Tokens:", tokens);
+        // 3. Fill PandaDoc merge fields
+        for (const field of details.fields ?? []) {
+            const mergeName = field.merge_field;
 
-        if (isEmpty(value)) {
-            missing.push(`Empty token: ${token}`);
-            continue;
+            // Only fields configured for pre-filling
+            if (!mergeName) continue;
+
+            const sourceField = FIELD_MAPPING[mergeName];
+
+            if (!sourceField) {
+                missing.push(`Unmapped field: ${mergeName}`);
+                continue;
+            }
+
+            const value = await getDealValue(deal, sourceField);
+
+            if (isEmpty(value)) {
+                missing.push(`Empty field: ${mergeName}`);
+                continue;
+            }
+
+            fields[mergeName] = {
+                value,
+            };
         }
 
-        // getFieldLabels() can return arrays
-        const normalizedValue = Array.isArray(value)
-            ? value.join(", ")
-            : String(value);
+        // 4. Stop if data is missing
+        if (missing.length > 0) {
+            throw new Error(
+                `[PANDADOC] Template ${details.name}: ${missing.join(", ")}`
+            );
+        }
 
-        tokenValues[token] = normalizedValue;
+        // 5. Generate document name
+        let documentName = details.name ?? template.name;
+
+        for (const token of tokens) {
+            documentName = documentName.replaceAll(
+                `[${token.name}]`,
+                token.value
+            );
+        }
+        documentName = documentName.replaceAll("[Deal.Title]", deal.title);
+
+        // 6. Create document from template
+        const created = await pandaDocRequest("/documents", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                name: documentName,
+                template_uuid: template.id,
+                recipients: [],
+                tokens,
+                fields,
+                metadata: {
+                    pipedrive_deal_id: String(deal.id),
+                    source_template_id: template.id,
+                },
+            }),
+        });
+
+        if (!created?.id) {
+            throw new Error("PandaDoc did not return document ID");
+        }
+
+        console.log(`[PANDADOC] Created: ${created.id}`);
+
+        // 7. Wait until draft
+        let document = null;
+
+        for (let attempt = 0; attempt < 30; attempt++) {
+            const status = await pandaDocRequest(
+                `/documents/${encodeURIComponent(created.id)}`
+            );
+
+            if (status.status === "document.draft") {
+                document = status;
+                break;
+            }
+
+            if (status.status === "document.error") {
+                throw new Error(`PandaDoc generation failed: ${created.id}`);
+            }
+
+            await sleep(2000);
+        }
+
+        if (!document) {
+            throw new Error(`Timeout waiting for document ${created.id}`);
+        }
+
+        // 8. Return document ready for download workflow
+        return {
+            id: created.id,
+            name: document.name ?? documentName,
+            status: document.status,
+            templateId: template.id,
+            type: template.type,
+        };
+    } catch (e) {
+        console.log(e);
     }
-
-    // 3. Validate all required tokens
-    if (missing.length > 0) {
-        throw new Error(
-            `[PDF] Missing values for ${templateType}: ${missing.join(", ")}`
-        );
-    }
-
-    console.log(`[PDF] Tokens for ${templateType}:`, tokenValues);
-
-    return tokenValues;
 };
