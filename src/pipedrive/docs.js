@@ -1,5 +1,6 @@
 import { PIPEDRIVE_FIELDS } from "../pipedrive/static.js";
 import { getCustomFieldValue, getFieldLabels } from "./utils.js";
+import { pandaDocRequest } from "../panda-doc/integrations.js";
 
 // PandaDoc variable/merge field → Pipedrive field
 const FIELD_MAPPING = {
