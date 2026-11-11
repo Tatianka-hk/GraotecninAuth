@@ -57,7 +57,7 @@ export async function getOptionId(key, label) {
 }
 
 export function getCustomFieldValue(deal, key) {
-    const field = deal[key];
+    const field = deal.custom_fields?.[key];
 
     if (!field) {
         return null;
@@ -74,7 +74,7 @@ export const getFieldLabels = async (fieldName, deal) => {
     const fieldKey = PIPEDRIVE_FIELDS[fieldName];
     if (!fieldKey) return [];
 
-    const fieldData = deal[fieldKey];
+    const fieldData = deal.custom_fields?.[fieldKey];
     if (fieldData == null) return [];
 
     // Визначаємо структуру даних залежно від типу поля в Pipedrive
