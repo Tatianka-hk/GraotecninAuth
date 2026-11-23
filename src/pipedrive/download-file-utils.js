@@ -94,7 +94,8 @@ export const getRequiredPandaDocTemplates = async (deal) => {
         const suffixes = STRUCTURE_TEMPLATE_MAPPING[structure];
 
         if (!suffixes) {
-            throw new Error(`No template mapping for structure: ${structure}`);
+            console.log(`No template mapping for structure: ${structure}`);
+            // throw new Error(`No template mapping for structure: ${structure}`);
         }
 
         suffixes.forEach((suffix) => requiredSuffixes.add(suffix));
