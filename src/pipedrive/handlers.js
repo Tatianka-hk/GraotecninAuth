@@ -17,6 +17,17 @@ import {
     moveDealToStage,
 } from "./download-file-utils.js";
 import { createPandaDocDocumentFromTemplate } from "./docs.js";
+import {
+    mkdir,
+    readFile,
+    rename,
+    writeFile,
+    open,
+    unlink,
+} from "node:fs/promises";
+
+import { resolve, join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 export async function handlePipedriveWebhook(payload) {
     try {
@@ -159,49 +170,167 @@ async function handleDealDeleted(meta, previous) {
     }
 }
 
+const JOB_DIR = resolve(process.env.PANDADOC_JOB_DIR || "./data/pandadoc-jobs");
+
 const activePandaDocJobs = new Set();
 
+// Read saved processing state
+async function loadJob(path) {
+    try {
+        return JSON.parse(await readFile(path, "utf8"));
+    } catch (error) {
+        if (error.code === "ENOENT") return null;
+        throw error;
+    }
+}
+
+// Save processing state atomically
+async function saveJob(path, state) {
+    const tempPath = `${path}.${randomUUID()}.tmp`;
+
+    try {
+        await writeFile(
+            tempPath,
+            JSON.stringify(
+                {
+                    ...state,
+                    updatedAt: new Date().toISOString(),
+                },
+                null,
+                2
+            ),
+            { mode: 0o600 }
+        );
+
+        await rename(tempPath, path);
+    } catch (error) {
+        await unlink(tempPath).catch(() => {});
+        throw error;
+    }
+}
+
 export async function handlePandaDocDownloadWebhook(payload) {
-    const { meta, data, previous } = payload;
+    const { meta, data, previous } = payload ?? {};
 
     const dealId = data?.id ?? meta?.entity_id;
 
     if (!dealId) {
         console.log("[PANDADOC] Missing deal ID");
-        return;
+        return { ignored: true, reason: "missing_deal_id" };
     }
 
-    // Prevent simultaneous jobs for the same deal
+    // Validate trigger before creating anything
+    const feria = await validateWebhookPayload(meta, data, previous);
+
+    if (!feria) {
+        console.log(`[PANDADOC] Deal ${dealId}: invalid trigger`);
+
+        return {
+            ignored: true,
+            reason: "not_generate_cs_transition",
+        };
+    }
+
     const jobKey = String(dealId);
 
-    if (activePandaDocJobs.has(jobKey)) {
-        console.log(
-            `[PANDADOC] Deal ${dealId} is already processing. Skipping.`
-        );
-        return;
+    if (!/^[a-zA-Z0-9_-]+$/.test(jobKey)) {
+        throw new Error("Invalid deal ID");
     }
 
-    // Acquire lock before any await
+    // Prevent concurrent processing in one Node.js process
+    if (activePandaDocJobs.has(jobKey)) {
+        console.log(`[PANDADOC] Deal ${dealId} already processing`);
+
+        return {
+            ignored: true,
+            reason: "in_progress",
+        };
+    }
+
     activePandaDocJobs.add(jobKey);
 
+    let lockHandle = null;
+    let lockPath = null;
+    let jobPath = null;
+    let job = null;
+
     try {
-        console.log(`[PANDADOC] Processing deal #${dealId}`);
+        await mkdir(JOB_DIR, { recursive: true });
 
-        const feria = await validateWebhookPayload(meta, data, previous);
+        jobPath = join(JOB_DIR, `${jobKey}.json`);
+        lockPath = join(JOB_DIR, `${jobKey}.lock`);
 
-        if (!feria) {
-            console.log("[PANDADOC] Invalid webhook payload");
-            return;
+        // Lock across processes sharing this directory
+        try {
+            lockHandle = await open(lockPath, "wx", 0o600);
+        } catch (error) {
+            if (error.code === "EEXIST") {
+                console.log(`[PANDADOC] Deal ${dealId} locked`);
+
+                return {
+                    ignored: true,
+                    reason: "locked",
+                };
+            }
+
+            throw error;
         }
+
+        // Check whether this deal was processed before
+        job = await loadJob(jobPath);
+
+        if (job?.status === "completed") {
+            console.log(`[PANDADOC] Deal ${dealId} already completed`);
+
+            return {
+                ignored: true,
+                reason: "already_completed",
+            };
+        }
+
+        // Failed/interrupted jobs must be reviewed.
+        // Do not automatically recreate documents.
+        if (job) {
+            console.warn(
+                `[PANDADOC] Deal ${dealId} needs review`,
+                job.status,
+                job.step
+            );
+
+            return {
+                ignored: true,
+                reason: "needs_review",
+            };
+        }
+
+        // Create persistent job before external API calls
+        job = {
+            dealId: jobKey,
+            feria,
+            status: "processing",
+            step: "finding_templates",
+            documents: [],
+            startedAt: new Date().toISOString(),
+        };
+
+        await saveJob(jobPath, job);
 
         const templates = await getRequiredPandaDocTemplates(data);
 
-        console.log(`[PANDADOC] ${templates.length} templates required`);
+        if (!Array.isArray(templates) || !templates.length) {
+            throw new Error("No PandaDoc templates found");
+        }
 
-        const documents = [];
+        job.templateNames = templates.map((template) => template.name);
 
-        // Sequential processing to reduce API pressure
+        await saveJob(jobPath, job);
+
+        // Create PandaDoc documents sequentially
         for (const template of templates) {
+            job.step = `creating_document:${template.name}`;
+
+            await saveJob(jobPath, job);
+
             console.log(`[PANDADOC] Creating ${template.name}`);
 
             const document = await createPandaDocDocumentFromTemplate(
@@ -213,45 +342,96 @@ export async function handlePandaDocDownloadWebhook(payload) {
                 throw new Error(`Document creation failed: ${template.name}`);
             }
 
-            documents.push(document);
+            job.documents.push(document);
+
+            job.step = `created_document:${template.name}`;
+
+            await saveJob(jobPath, job);
         }
 
-        if (documents.length !== templates.length) {
-            throw new Error("Not all PandaDoc documents were created");
-        }
+        // Transfer documents to Google Drive
+        job.step = "transferring_to_drive";
 
-        // Transfer only after all documents are created
+        await saveJob(jobPath, job);
+
         const transfer = await transferPandaDocDocuments(
-            documents,
+            job.documents,
             process.env.GOOGLE_DRIVE_FOLDER_ID,
             feria
         );
 
         if (
-            !transfer.success ||
-            transfer.uploadedFiles.length !== documents.length
+            !transfer?.success ||
+            transfer.uploadedFiles?.length !== job.documents.length
         ) {
             throw new Error(
                 `[GOOGLE DRIVE] Transfer failed: ${JSON.stringify(
-                    transfer.errors
+                    transfer?.errors
                 )}`
             );
         }
 
-        // Move to final stage only after all operations succeed
+        job.uploadedFiles = transfer.uploadedFiles;
+        job.step = "transferred_to_drive";
+
+        await saveJob(jobPath, job);
+
+        // Move deal only after successful transfer
+        job.step = "moving_deal_to_saved_stage";
+
+        await saveJob(jobPath, job);
+
         await moveDealToStage(dealId, process.env.PIPEDRIVE_CS_SAVED_STAGE_ID);
-        // Update sheet only after successful transfer
+
+        job.step = "moved_to_saved_stage";
+
+        await saveJob(jobPath, job);
+
+        // Update Google Sheets
+        job.step = "updating_sheet";
+
+        await saveJob(jobPath, job);
+
         await setCSCreatedTrue(dealId);
 
+        // Mark successful completion
+        job.status = "completed";
+        job.step = "completed";
+
+        await saveJob(jobPath, job);
+
         console.log(`[PANDADOC] Deal ${dealId} completed successfully`);
+
+        return {
+            ignored: false,
+            completed: true,
+        };
     } catch (error) {
         console.error(`[PANDADOC] Deal ${dealId} failed:`, error);
 
-        // Keep deal in Generate CS on failure
+        if (job && jobPath) {
+            job.status = "needs_review";
+            job.error = error.message;
+
+            await saveJob(jobPath, job).catch((saveError) => {
+                console.error(
+                    "[PANDADOC] Failed to save job state:",
+                    saveError
+                );
+            });
+        }
+
         throw error;
     } finally {
-        activePandaDocJobs.delete(jobKey);
+        // Release filesystem lock
+        if (lockHandle) {
+            await lockHandle.close();
 
-        console.log(`[PANDADOC] Lock released for deal ${dealId}`);
+            await unlink(lockPath).catch((error) => {
+                console.error("[PANDADOC] Failed to remove lock:", error);
+            });
+        }
+
+        activePandaDocJobs.delete(jobKey);
     }
 }

@@ -82,11 +82,12 @@ const server = http.createServer(async (req, res) => {
         try {
             console.log("[PANDADOC] Received download webhook");
             const payload = await parseJsonBody(req);
-            await handlePandaDocDownloadWebhook(payload);
+            const result = await handlePandaDocDownloadWebhook(payload);
 
             // Pipedrive needs a successful 2xx response after delivery.
             return sendJson(res, 200, {
                 ok: true,
+                ...result,
             });
         } catch (error) {
             console.error("[WEBHOOK ERROR]", error);
