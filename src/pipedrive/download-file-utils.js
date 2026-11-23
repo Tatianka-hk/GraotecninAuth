@@ -96,9 +96,9 @@ export const getRequiredPandaDocTemplates = async (deal) => {
         if (!suffixes) {
             console.log(`No template mapping for structure: ${structure}`);
             // throw new Error(`No template mapping for structure: ${structure}`);
+        } else {
+            suffixes.forEach((suffix) => requiredSuffixes.add(suffix));
         }
-
-        suffixes.forEach((suffix) => requiredSuffixes.add(suffix));
     }
 
     for (const roomType of roomTypes) {
