@@ -15,9 +15,6 @@ const { refresh_token } = JSON.parse(readFileSync(tokenPath, "utf8"));
 
 console.log(`[GOOGLE DRIVE] Using refresh token: ${refresh_token}`);
 
-if (!refresh_token) {
-    throw new Error("[GOOGLE DRIVE] Missing refresh token");
-}
 
 const auth = new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
